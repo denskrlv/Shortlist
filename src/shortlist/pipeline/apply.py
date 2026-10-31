@@ -1,6 +1,6 @@
-"""One generation pass after the gate: select → generate → verify → render → fit.
+"""One generation pass after the gate: select → generate → verify → render → fit → judge.
 
-The judge and the iteration loop arrive in M5/M6; this produces iteration 01 and
+The iteration loop arrives in M6; this produces iteration 01, scores it, and
 copies it to `final/`.
 """
 
@@ -22,6 +22,7 @@ from shortlist.render.letter import render_letter
 from .context import JobContext
 from .fit import fit_to_pages
 from .generate import CVContent, LetterContent, build_cv, generate, letter_data
+from .judge import Judgement, judge
 from .select import SelectionPlan, select
 from .verify import VerifyReport, verify_and_repair
 
@@ -38,6 +39,7 @@ class ApplyOutput:
     letter_pdf: RenderedPDF
     final_cv: Path
     final_letter: Path
+    judgement: Judgement
 
 
 def _file_part(text: str) -> str:
@@ -85,6 +87,12 @@ def run_apply(
     )
     (iteration / "trace.md").write_text(trace_markdown(ctx, plan, cv, letter, report, trims), encoding="utf-8")
 
+    on_step(f"Screening the PDFs with an independent judge ({models.judge})…")
+    judgement = judge(
+        backend, ctx.job, ctx.jd_text, rendered[-1].text, letter_pdf.text, model=models.judge, config=config.judge
+    )
+    write_json(iteration / "judge.json", judgement)
+
     final = folder / "final"
     final.mkdir(parents=True, exist_ok=True)
     name, company = _file_part(ctx.toolbox.profile.data.name), _file_part(ctx.job.company)
@@ -92,7 +100,9 @@ def run_apply(
     final_letter = final / f"{name}_Cover_Letter_{company}.pdf"
     shutil.copyfile(rendered[-1].pdf, final_cv)
     shutil.copyfile(letter_pdf.pdf, final_letter)
-    return ApplyOutput(folder, plan, cv, letter, report, trims, rendered[-1], letter_pdf, final_cv, final_letter)
+    return ApplyOutput(
+        folder, plan, cv, letter, report, trims, rendered[-1], letter_pdf, final_cv, final_letter, judgement
+    )
 
 
 def trace_markdown(

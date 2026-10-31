@@ -1,0 +1,36 @@
+# Expected: competent but generic, reasonable match, judge total 5-6.5.
+name: Sam Generic
+email: sam@example.com
+location: Amsterdam, Netherlands
+sections:
+  experience:
+    - company: DataNova
+      position: Machine Learning Engineer
+      start_date: 2021-09
+      end_date: present
+      highlights:
+        - Developed and trained deep learning models in Python and PyTorch for customer projects.
+        - Worked on computer vision tasks including object detection and image classification.
+        - Deployed models to production using Docker and REST APIs.
+        - Tracked experiments with MLflow.
+        - Collaborated with data engineers and product managers.
+    - company: InsightWorks
+      position: Data Analyst
+      start_date: 2019-08
+      end_date: 2021-08
+      highlights:
+        - Built dashboards and reports in SQL and Python.
+        - Cleaned and analysed datasets for business stakeholders.
+  education:
+    - institution: University of Amsterdam
+      area: Artificial Intelligence
+      degree: MSc
+      start_date: 2017-09
+      end_date: 2019-07
+  skills:
+    - label: Languages
+      details: Python, SQL
+    - label: ML
+      details: PyTorch, scikit-learn, OpenCV, pandas
+    - label: Tools
+      details: Docker, Git, MLflow, AWS

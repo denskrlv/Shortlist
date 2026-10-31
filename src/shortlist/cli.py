@@ -19,6 +19,9 @@ from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend, LLMError
 from shortlist.pipeline.apply import run_apply
 from shortlist.pipeline.context import JobContext
 from shortlist.pipeline.gate import GateInput, GateResult, run_gate
+from shortlist.pipeline.judge import Judgement, judge as run_judge
+from shortlist.pipeline.scoring import CV_WEIGHTS, LETTER_WEIGHTS
+from shortlist.ats.extract import extract_text, page_count
 from shortlist.render.cv import RenderError
 from shortlist.toolbox.check import check_toolbox
 from shortlist.toolbox.claims import build_claims
@@ -414,8 +417,92 @@ def apply(
     if len(trimmed) != len(out.trims):
         console.print(f"[red]![/red] The CV is still longer than {config.output.page_limit} page(s).")
     console.print(f"[bold]Letter:[/bold] {out.letter.words} words, {out.letter_pdf.pages} page(s)")
+    _print_judgement(gated.job, out.judgement, config.loop.threshold)
     console.print(f"\n[green]✓[/green] {_shown(config, out.final_cv)}")
     console.print(f"[green]✓[/green] {_shown(config, out.final_letter)}")
     console.print(
         f"[dim]Every line and the claims behind it: {_shown(config, out.folder / 'iterations' / '01' / 'trace.md')}[/dim]"
     )
+
+
+_MH_MARKS = {"shown": "[green]✓ shown[/green]", "weak": "[yellow]~ weak[/yellow]", "missing": "[red]✗ missing[/red]"}
+
+
+def _print_judgement(job: JobSpec, judgement: Judgement, threshold: float) -> None:
+    reply, score = judgement.reply, judgement.score
+    console.print("\n[bold]Judge[/bold] [dim](independent screen of the PDF text)[/dim]")
+    texts = {r.id: r.text for r in job.must_haves}
+    for check in reply.must_haves:
+        console.print(f"  {_MH_MARKS[check.status]:<28} {check.id} {texts.get(check.id, '')}")
+
+    table = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+    table.add_column("criterion", no_wrap=True)
+    table.add_column("w", justify="right")
+    table.add_column("score", justify="right")
+    table.add_column("evidence", overflow="fold")
+    for name, weight in CV_WEIGHTS.items():
+        c = getattr(reply.cv, name)
+        table.add_row(name.replace("_", " "), str(weight), f"{c.score:g}", c.evidence)
+    if reply.letter is not None and score.letter is not None:
+        for name, weight in LETTER_WEIGHTS.items():
+            c = getattr(reply.letter, name)
+            table.add_row(f"letter: {name.replace('_', ' ')}", str(weight), f"{c.score:g}", c.evidence)
+    console.print(table)
+    for note in score.notes + judgement.corrections:
+        console.print(f"[yellow]![/yellow] {note}")
+
+    parts = [f"CV {score.cv:.2f}"]
+    if score.letter is not None:
+        parts.append(f"letter {score.letter:.2f} (weight {score.letter_weight:g})")
+    style = "green" if score.total >= threshold else "yellow" if score.total >= threshold - 1 else "red"
+    spread = f", spread {judgement.spread:g} over {len(judgement.sample_totals)} samples" if len(judgement.sample_totals) > 1 else ""
+    console.print(
+        f"\n[bold]Score [{style}]{score.total:.2f}[/{style}][/bold] / 10  [dim]({', '.join(parts)}; threshold {threshold:g}{spread})[/dim]"
+        f"   verdict: [bold]{reply.verdict}[/bold]"
+    )
+    if reply.strengths:
+        console.print("[green]Strengths:[/green] " + "; ".join(reply.strengths))
+    for w in judgement.fixable:
+        console.print(f"[cyan]fixable[/cyan]  {w.issue} [dim]→ {w.fix}[/dim]")
+    for w in judgement.real_gaps:
+        console.print(f"[red]real gap[/red] {w.issue}")
+
+
+@app.command("judge")
+def judge_command(
+    cv: Annotated[Path, typer.Argument(help="The CV as a PDF (any CV, e.g. your current one).", exists=True, dir_okay=False)],
+    source: SourceArgument,
+    letter: Annotated[
+        Path | None, typer.Option(help="Cover letter PDF to score as well.", exists=True, dir_okay=False)
+    ] = None,
+    samples: Annotated[int | None, typer.Option(help="Judge N times and keep the median (default: judge.samples).")] = None,
+    model: Annotated[str | None, typer.Option(help="Judge model (default: models.judge).")] = None,
+    cache: CacheOption = True,
+) -> None:
+    """Score a CV (and optionally a cover letter) against a job, like a strict recruiter would."""
+    config = _config()
+    backend = _backend(config, cache=cache)
+    cv_text = extract_text(cv)
+    if not cv_text:
+        console.print("[red]No text could be extracted from the CV.[/red] An ATS would see an empty page.")
+        raise typer.Exit(code=2)
+    pages = page_count(cv)
+    letter_text = extract_text(letter) if letter else None
+    judge_config = config.judge.model_copy(update={"samples": samples} if samples else {})
+    try:
+        with console.status("Reading the job description…"):
+            jd = ingest(source)
+        with console.status(f"Parsing the job description with {config.models.parser}…"):
+            job = parse_job(backend, jd.text, model=config.models.parser)
+        with console.status(f"Judging with {model or config.models.judge} ({judge_config.samples} sample(s))…"):
+            judgement = run_judge(
+                backend, job, jd.text, cv_text, letter_text, model=model or config.models.judge, config=judge_config
+            )
+    except IngestError as e:
+        console.print(f"[red]Couldn't read the job description:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    except LLMError as e:
+        console.print(f"[red]LLM error:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    console.print(f"[bold]{job.title}[/bold] at [bold]{job.company}[/bold]  [dim]CV: {pages} page(s), {len(cv_text)} chars[/dim]")
+    _print_judgement(job, judgement, config.loop.threshold)

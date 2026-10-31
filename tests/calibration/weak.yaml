@@ -1,0 +1,35 @@
+# Expected: clear mismatch, judge total <= 4.
+name: Robin Weak
+email: robin@example.com
+location: Utrecht, Netherlands
+sections:
+  experience:
+    - company: Brightside Agency
+      position: Frontend Developer
+      start_date: 2021-03
+      end_date: present
+      highlights:
+        - Responsible for building marketing landing pages in React and TypeScript.
+        - Worked closely with designers to implement Figma designs.
+        - Participated in sprint planning and code reviews.
+    - company: Pixelhouse
+      position: Junior Web Developer
+      start_date: 2019-06
+      end_date: 2021-02
+      highlights:
+        - Maintained WordPress sites for clients.
+        - Helped with SEO improvements.
+  projects:
+    - name: Image Classifier Tutorial
+      date: 2023-05
+      highlights:
+        - Followed an online course to classify cats and dogs with a pretrained model.
+  education:
+    - institution: Hogeschool Utrecht
+      area: Communication and Multimedia Design
+      degree: BA
+      start_date: 2015-09
+      end_date: 2019-06
+  skills:
+    - label: Skills
+      details: React, TypeScript, JavaScript, CSS, WordPress, Python, PyTorch, Computer Vision, YOLO, Docker, MLflow, TensorRT, Kubernetes

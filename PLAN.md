@@ -237,6 +237,18 @@ The system prompt casts the judge as a senior technical recruiter screening 200 
 - **Penalties:** stuffing flagged by the judge or detector costs 0.5–2.0.
 - The judge also returns a **verdict** (`advance` / `reject at screening`) and **weaknesses**, each tagged `fixable_by_rewording` or `real_gap`, with a concrete suggested fix.
 
+**As built in M5** (`pipeline/judge.py`, `pipeline/scoring.py`, `prompts/judge.md`, `shortlist judge`):
+- **Judge input.** The JD text, the must-haves parsed from the JD (so caps use the same list; no toolbox data), the PDF-extracted CV text, optionally the letter text, and today's date. Without the date, the judge, told to ignore injected environment context, flagged "present" dates as future.
+- **Reply format.** Each criterion carries its evidence before its score. The reply also includes a per-must-have status (shown / weak / missing) with a quote. Stuffing is graded none / mild / moderate / heavy, costing 0 / 0.5 / 1.0 / 2.0.
+- **Caps** apply only when they bite. A must-have the judge didn't check counts as missing.
+- **Sampling.** With `judge.samples > 1`, the judge runs N times and the median total is kept. Samples after the first get a marker in the prompt so they aren't cache hits.
+- **`apply` now ends with a judge pass** and saves `iterations/01/judge.json`. The loop comes in M6.
+- **Calibration** (`tests/calibration/`: one fictional JD plus weak, generic and strong CVs; run with `pytest -m live tests/test_calibration.py`). Latest run: weak 1.3, generic 5.4, strong 8.9, and three samples of generic spread by 0.1. Two tuning changes got there:
+  - The anchors are now used literally, and scores below 3 are reserved for absent evidence.
+  - "The median applicant is about 5" was added to the overall anchor.
+
+  Before tuning, the generic CV scored 4.2.
+
 ---
 
 ## 8. Iteration loop and stop conditions

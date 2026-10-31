@@ -332,6 +332,14 @@ def pipeline_responder(request):
             "paragraphs": [{"text": "I cut p95 latency from 800 ms to 120 ms with a Redis cache.", "sources": [LATENCY]}] * 3,
             "closing": "Kind regards,",
         }
+    if "senior technical recruiter" in system:
+        criterion = {"evidence": "e", "score": 7.0}
+        return {
+            "must_haves": [{"id": "M1", "quote": "", "status": "shown"}, {"id": "M2", "quote": "", "status": "shown"}],
+            "cv": {k: criterion for k in ("must_have_coverage", "relevance", "impact", "keywords", "seniority", "clarity", "overall")},
+            "letter": {k: criterion for k in ("specificity", "evidence", "tone", "concision", "no_cliches")},
+            "stuffing_evidence": "", "stuffing": "none", "strengths": [], "weaknesses": [], "verdict": "advance",
+        }
     if "fact checker" in system:
         ids = [line.split(" ")[1] for line in request.prompt.splitlines() if line.startswith("### ")]
         return {"verdicts": [{"id": i, "status": "supported", "reason": "ok"} for i in ids]}
@@ -348,11 +356,12 @@ def test_run_apply_writes_pdfs_and_trace(ctx, tmp_path):
     assert out.cv_pdf.pages == 1 and "Cut p95 latency" in out.cv_pdf.text and "Acme" in out.cv_pdf.text
     assert "Secret" not in out.cv_pdf.text  # drafts never reach the page
     iteration = folder / "iterations" / "01"
-    for name in ("draft.json", "verify.json", "cv.json", "letter.json", "cv.pdf", "letter.pdf", "trace.md"):
+    for name in ("draft.json", "verify.json", "cv.json", "letter.json", "cv.pdf", "letter.pdf", "trace.md", "judge.json"):
         assert (iteration / name).exists(), name
     trace = (iteration / "trace.md").read_text()
     assert f"`{LATENCY}` Cut p95 latency" in trace and "## Gaps (not claimed)\n- Kafka" in trace
-    assert (folder / "selection.json").exists() and len(steps) == 4
+    assert (folder / "selection.json").exists() and len(steps) == 5
+    assert (iteration / "judge.json").exists() and out.judgement.total == 7.0
 
 
 def test_cli_apply_stops_at_the_gate_without_force(tmp_path, monkeypatch):

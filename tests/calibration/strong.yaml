@@ -1,0 +1,38 @@
+# Expected: strong, precise match, judge total >= 7.5.
+name: Alex Strong
+email: alex@example.com
+location: Amsterdam, Netherlands
+sections:
+  experience:
+    - company: Optiscan
+      position: Machine Learning Engineer, Computer Vision
+      start_date: 2021-04
+      end_date: present
+      highlights:
+        - Trained YOLOv8 and Mask R-CNN models in PyTorch to detect contaminants on packaging lines, raising defect recall from 81% to 95% at a 1% false-alarm rate.
+        - Shipped 9 detection and segmentation models to NVIDIA Jetson Orin devices in 23 factories, packaged with Docker and rolled out through a staged canary process.
+        - Cut inference latency from 48 ms to 11 ms per frame by exporting to ONNX, building TensorRT engines and applying INT8 quantization with less than 0.5 point mAP loss.
+        - Built the team's Weights & Biases experiment tracking and a nightly evaluation pipeline on 40,000 labelled production images, now used for every model release.
+        - Debugged false alarms on site with field engineers, tracing 60% of them to lighting changes and adding augmentation that removed most of them.
+    - company: Visiqo
+      position: Software Engineer, ML Platform
+      start_date: 2019-09
+      end_date: 2021-03
+      highlights:
+        - Wrote production Python services for image ingestion handling 2M images a day on Kubernetes.
+        - Built a labelling-quality tool that found and fixed 7% mislabelled training images.
+  education:
+    - institution: TU Delft
+      area: Computer Science
+      degree: MSc
+      start_date: 2017-09
+      end_date: 2019-08
+      highlights:
+        - "Thesis: real-time segmentation of defects in industrial X-ray images."
+  skills:
+    - label: ML
+      details: PyTorch, YOLO, Mask R-CNN, OpenCV, ONNX Runtime, TensorRT
+    - label: MLOps
+      details: Weights & Biases, MLflow, Docker, Kubernetes
+    - label: Languages
+      details: Python, C++, SQL
