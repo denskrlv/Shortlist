@@ -178,6 +178,19 @@ As built in M2 (`toolbox/github.py` + `toolbox/github_import.py`, prompt in `pro
 2. **Parse → `JobSpec`:** title, company, seniority, location/remote, `must_haves[{id, text, keywords}]`, `nice_to_haves[]`, keywords, stack, values/tone, red flags, salary if stated.
 3. **Gate.** First a deterministic check of `preferences.dealbreakers` (location, onsite, salary below the floor, blocked keywords). Then an LLM pass classifies each must-have as *covered / partial / missing*, citing claim IDs.
    It **stops** if a dealbreaker is hit, or if `missing_must_haves > gate.max_missing` (default 1), or if `coverage < gate.min_coverage` (default 0.6). It prints the reasons. `--force` continues anyway.
+
+   As built in M3 (`job/ingest.py`, `job/parse.py`, `pipeline/gate.py`, prompts `parse_job.md` and `gate.md`):
+   - **Requirements are things a CV can show.** Attitudes go to `tone`. Location, travel and visa conditions go to a separate `logistics` list, so they don't count as coverage misses.
+   - **Hard stops:**
+     - a dealbreaker keyword (whole-word match);
+     - onsite when you reject onsite-only roles or want remote;
+     - an onsite job outside `preferences.locations`;
+     - an excluded location;
+     - top salary, annualised, below `salary_min` (only when the currency matches).
+   - **Warnings only:** hybrid outside your locations; hybrid when you want remote; seniority not in your targets; salary in a different currency.
+   - **A dealbreaker skips the LLM call** (no coverage is reported).
+   - **Coverage scoring.** Partial counts as ½. Cited claim IDs are checked in code: unknown IDs are dropped, and a requirement left without valid evidence (or skipped by the model) counts as missing. Corrections are shown and saved.
+   - **Output.** `shortlist gate` writes `jd.md`, `job.json` and `gate.json` to `applications/<date>-<company>-<role>/` (folder set by `output.dir`). A different job description with the same name gets a `-2` suffix. The exit code is 0 for GO, 1 for STOP and 2 for input or toolbox errors. Writing tracker rows comes with the tracker DB in M6.
 4. **Select → `SelectionPlan`:** chosen roles, projects and claim IDs in order; an emphasis angle; a skills subset; a headline; a must-have → claims map; and *allowed keywords*, meaning JD keywords that have toolbox evidence. Keywords without evidence are listed as gaps and never injected.
 5. **Generate.** CV content as JSON (a subset of the RenderCV model), where every bullet carries `sources: [claim_ids]`. Companies, titles, dates and degrees are **copied from the toolbox by code, never written by the LLM**. The letter is JSON paragraphs with sources, ≤350 words, matched to the company's tone.
 6. **Render.** RenderCV renders the CV PDF with the configured theme; a small Typst template renders the letter. If the CV runs past `page_limit`, a "trim" call removes the lowest-value bullets (up to 2 tries; this doesn't count as an iteration).

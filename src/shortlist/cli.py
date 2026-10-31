@@ -10,8 +10,12 @@ from rich.console import Console
 from rich.table import Table
 
 from shortlist import doctor as doctor_checks
+from shortlist.applications import application_dir, write_jd, write_json
 from shortlist.config import Config, ConfigError, load_config
-from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend
+from shortlist.job.ingest import IngestError, ingest
+from shortlist.job.parse import JobSpec, parse_job
+from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend, LLMError
+from shortlist.pipeline.gate import GateInput, GateResult, run_gate
 from shortlist.toolbox.check import check_toolbox
 from shortlist.toolbox.claims import build_claims
 from shortlist.toolbox.github import GhClient, GitHubError, RepoSummary, list_repos
@@ -237,4 +241,101 @@ def toolbox_import_github(
             "then set `status: reviewed` and run [bold]shortlist toolbox check[/bold]."
         )
     if any(r.action == "failed" for r in results):
+        raise typer.Exit(code=1)
+
+
+def _usable_toolbox(path: Path | None) -> Toolbox:
+    toolbox = _load(path)
+    errors = [i for i in toolbox.issues if i.severity == "error"]
+    if errors or toolbox.profile is None:
+        console.print("[red]The toolbox has errors.[/red] Run [bold]shortlist toolbox check[/bold] and fix them first.")
+        raise typer.Exit(code=2)
+    if not build_claims(toolbox):
+        console.print(
+            "[red]No usable claims:[/red] every toolbox file is still a draft. Review them and set `status: reviewed`."
+        )
+        raise typer.Exit(code=2)
+    return toolbox
+
+
+_STATUS_MARKS = {"covered": "[green]✓ covered[/green]", "partial": "[yellow]~ partial[/yellow]", "missing": "[red]✗ missing[/red]"}
+
+
+def _print_gate(job: JobSpec, result: GateResult) -> None:
+    where = ", ".join(x for x in (job.location, job.remote if job.remote != "unknown" else "") if x)
+    console.print(f"\n[bold]{job.title}[/bold] at [bold]{job.company}[/bold]  [dim]{where} · {job.seniority}[/dim]")
+
+    for finding in result.findings:
+        style = "red" if finding.stop else "yellow"
+        console.print(f"[{style}]{'✗' if finding.stop else '!'} {finding.rule}[/{style}]: {finding.message}")
+
+    if result.coverage:
+        table = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+        table.add_column("", no_wrap=True)
+        table.add_column("requirement", overflow="fold", ratio=3)
+        table.add_column("status", no_wrap=True)
+        table.add_column("why", overflow="fold", ratio=3)
+        by_id = {a.requirement_id: a for a in result.coverage.assessments}
+        for req in job.must_haves + job.nice_to_haves:
+            a = by_id[req.id]
+            table.add_row(req.id, req.text, _STATUS_MARKS[a.status], a.reason)
+        console.print()
+        console.print(table)
+        for note in result.coverage.corrections:
+            console.print(f"[dim]corrected: {note}[/dim]")
+        console.print(f"\n{result.coverage.summary}")
+        console.print(
+            f"Must-have coverage [bold]{result.must_have_coverage:.0%}[/bold], "
+            f"{result.missing_must_haves} missing of {len(job.must_haves)}."
+        )
+
+    if job.logistics:
+        console.print(f"[dim]Logistics:[/dim] {'; '.join(job.logistics)}")
+    if job.red_flags:
+        console.print(f"[yellow]Red flags:[/yellow] {'; '.join(job.red_flags)}")
+    if result.passed:
+        console.print("\n[bold green]GO[/bold green]: worth tailoring a CV for.")
+    else:
+        console.print("\n[bold red]STOP[/bold red]: " + "; ".join(result.reasons))
+
+
+@app.command()
+def gate(
+    source: Annotated[str, typer.Argument(help="Job description: a file (.md, .txt, .pdf), a URL, or - for stdin.")],
+    path: ToolboxOption = None,
+    cache: Annotated[bool, typer.Option(help="Reuse cached LLM replies.")] = True,
+) -> None:
+    """Parse a job description and decide quickly whether it's worth applying (exit 1 = stop)."""
+    config = _config()
+    toolbox = _usable_toolbox(path)
+    claims = build_claims(toolbox)
+    backend = _backend(config, cache=cache)
+    try:
+        with console.status("Reading the job description…"):
+            jd = ingest(source)
+        with console.status(f"Parsing the job description with {config.models.parser}…"):
+            job = parse_job(backend, jd.text, model=config.models.parser)
+        folder = application_dir(config.applications_path, job.company, job.title, jd_text=jd.text)
+        write_jd(folder, jd.text, jd.origin)
+        write_json(folder / "job.json", job)
+        with console.status(f"Checking fit against {len(claims)} claims with {config.models.gate}…"):
+            preferences = toolbox.preferences.data if toolbox.preferences else None
+            result = run_gate(
+                backend,
+                GateInput(job=job, jd_text=jd.text, claims=claims, preferences=preferences),
+                config=config.gate,
+                model=config.models.gate,
+            )
+    except IngestError as e:
+        console.print(f"[red]Couldn't read the job description:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    except LLMError as e:
+        console.print(f"[red]LLM error:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    write_json(folder / "gate.json", result)
+
+    _print_gate(job, result)
+    shown = folder.relative_to(config.root) if folder.is_relative_to(config.root) else folder
+    console.print(f"[dim]Saved to {shown}/[/dim]")
+    if not result.passed:
         raise typer.Exit(code=1)

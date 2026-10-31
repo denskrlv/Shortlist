@@ -4,6 +4,7 @@
 path = "toolbox"            # can point to a separate private repo
 
 [output]
+dir = "applications"         # one folder per job
 language = "en"
 cv_theme = "engineeringresumes"   # any RenderCV theme
 letter_template = "default"

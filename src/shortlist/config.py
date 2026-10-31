@@ -23,6 +23,7 @@ class ToolboxConfig(_Section):
 
 
 class OutputConfig(_Section):
+    dir: Path = Path("applications")  # one folder per job
     language: str = "en"
     cv_theme: str = "engineeringresumes"
     letter_template: str = "default"
@@ -81,6 +82,10 @@ class Config(_Section):
 
     def resolve(self, path: Path) -> Path:
         return path if path.is_absolute() else (self.root / path).resolve()
+
+    @property
+    def applications_path(self) -> Path:
+        return self.resolve(self.output.dir)
 
     @property
     def toolbox_path(self) -> Path:

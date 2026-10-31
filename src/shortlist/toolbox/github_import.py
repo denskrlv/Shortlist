@@ -22,6 +22,7 @@ import yaml
 
 from shortlist import prompts
 from shortlist.llm import LLMBackend, LLMError, structured
+from shortlist.util import slugify
 
 from .github import GhClient, GitHubError, RepoFacts, RepoSummary, collect_facts
 
@@ -85,10 +86,6 @@ def draft_project(backend: LLMBackend, facts: RepoFacts, model: str) -> ProjectD
 
 
 # --- rendering -------------------------------------------------------------------
-
-
-def slugify(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "project"
 
 
 def _normalize(text: str) -> str:
@@ -241,7 +238,7 @@ def import_repos(
     results: list[ImportResult] = []
 
     for repo in repos:
-        path = projects_dir / f"{slugify(repo.name)}.md"
+        path = projects_dir / f"{slugify(repo.name, default='project')}.md"
         match = existing.get(repo.url.rstrip("/").lower())
         if match and match[0] != path:
             path = match[0]  # the repo already has a file under another name: treat that one as the target
