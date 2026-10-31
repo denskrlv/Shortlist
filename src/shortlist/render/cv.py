@@ -34,14 +34,16 @@ class RenderedPDF:
     text: str
 
 
-def render_cv(cv: dict[str, Any], out_dir: Path, *, theme: str = DEFAULT_THEME, stem: str = "cv") -> RenderedPDF:
+def render_cv(
+    cv: dict[str, Any], out_dir: Path, *, theme: str = DEFAULT_THEME, paper: str = "a4", stem: str = "cv"
+) -> RenderedPDF:
     """Render a RenderCV `cv` section (name, contact, sections) to `out_dir/<stem>.pdf`."""
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     document = {
         "cv": cv,
         # No "last updated" note or page footer: they add noise for ATS parsers.
-        "design": {"theme": theme, "page": {"show_footer": False, "show_top_note": False}},
+        "design": {"theme": theme, "page": {"size": paper, "show_footer": False, "show_top_note": False}},
         "settings": {
             "render_command": {
                 "output_folder": str(out_dir),

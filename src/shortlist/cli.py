@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -12,10 +13,13 @@ from rich.table import Table
 from shortlist import doctor as doctor_checks
 from shortlist.applications import application_dir, write_jd, write_json
 from shortlist.config import Config, ConfigError, load_config
-from shortlist.job.ingest import IngestError, ingest
+from shortlist.job.ingest import IngestError, JobText, ingest
 from shortlist.job.parse import JobSpec, parse_job
 from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend, LLMError
+from shortlist.pipeline.apply import run_apply
+from shortlist.pipeline.context import JobContext
 from shortlist.pipeline.gate import GateInput, GateResult, run_gate
+from shortlist.render.cv import RenderError
 from shortlist.toolbox.check import check_toolbox
 from shortlist.toolbox.claims import build_claims
 from shortlist.toolbox.github import GhClient, GitHubError, RepoSummary, list_repos
@@ -299,13 +303,23 @@ def _print_gate(job: JobSpec, result: GateResult) -> None:
         console.print("\n[bold red]STOP[/bold red]: " + "; ".join(result.reasons))
 
 
-@app.command()
-def gate(
-    source: Annotated[str, typer.Argument(help="Job description: a file (.md, .txt, .pdf), a URL, or - for stdin.")],
-    path: ToolboxOption = None,
-    cache: Annotated[bool, typer.Option(help="Reuse cached LLM replies.")] = True,
-) -> None:
-    """Parse a job description and decide quickly whether it's worth applying (exit 1 = stop)."""
+@dataclass
+class _Gated:
+    config: Config
+    toolbox: Toolbox
+    backend: LLMBackend
+    jd: JobText
+    job: JobSpec
+    folder: Path
+    result: GateResult
+
+
+def _shown(config: Config, path: Path) -> Path:
+    return path.relative_to(config.root) if path.is_relative_to(config.root) else path
+
+
+def _run_gate(source: str, path: Path | None, cache: bool) -> _Gated:
+    """Ingest, parse and gate; prints the result and saves jd.md, job.json and gate.json."""
     config = _config()
     toolbox = _usable_toolbox(path)
     claims = build_claims(toolbox)
@@ -333,9 +347,75 @@ def gate(
         console.print(f"[red]LLM error:[/red] {e}")
         raise typer.Exit(code=2) from e
     write_json(folder / "gate.json", result)
-
     _print_gate(job, result)
-    shown = folder.relative_to(config.root) if folder.is_relative_to(config.root) else folder
-    console.print(f"[dim]Saved to {shown}/[/dim]")
-    if not result.passed:
+    return _Gated(config, toolbox, backend, jd, job, folder, result)
+
+
+SourceArgument = Annotated[str, typer.Argument(help="Job description: a file (.md, .txt, .pdf), a URL, or - for stdin.")]
+CacheOption = Annotated[bool, typer.Option(help="Reuse cached LLM replies.")]
+
+
+@app.command()
+def gate(source: SourceArgument, path: ToolboxOption = None, cache: CacheOption = True) -> None:
+    """Parse a job description and decide quickly whether it's worth applying (exit 1 = stop)."""
+    gated = _run_gate(source, path, cache)
+    console.print(f"[dim]Saved to {_shown(gated.config, gated.folder)}/[/dim]")
+    if not gated.result.passed:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def apply(
+    source: SourceArgument,
+    force: Annotated[bool, typer.Option(help="Continue even when the gate says STOP.")] = False,
+    path: ToolboxOption = None,
+    cache: CacheOption = True,
+) -> None:
+    """Gate a job, then write a tailored CV and cover letter (PDF) from verified claims."""
+    gated = _run_gate(source, path, cache)
+    if not gated.result.passed and not force:
+        console.print("[dim]Stopped before writing anything. Use --force to generate anyway.[/dim]")
+        raise typer.Exit(code=1)
+
+    config = gated.config
+    ctx = JobContext(
+        job=gated.job,
+        jd_text=gated.jd.text,
+        toolbox=gated.toolbox,
+        coverage=gated.result.coverage,
+    )
+    console.print()
+    try:
+        with console.status("Starting…") as status:
+            out = run_apply(gated.backend, ctx, gated.folder, config, on_step=status.update)
+    except LLMError as e:
+        console.print(f"[red]LLM error:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    except RenderError as e:
+        console.print(f"[red]Render error:[/red] {e}")
+        raise typer.Exit(code=2) from e
+
+    report = out.report
+    bullets = sum(len(e.bullets) for e in out.cv.entries)
+    console.print(
+        f"[bold]Verification:[/bold] {report.count('ok')} items backed, {report.count('repaired')} repaired, "
+        f"{report.count('dropped')} dropped."
+    )
+    for item in report.items:
+        if item.status == "dropped":
+            console.print(f"[yellow]  dropped[/yellow] {item.original}  [dim]{'; '.join(item.issues)}[/dim]")
+    for warning in report.warnings:
+        console.print(f"[yellow]![/yellow] {warning}")
+    trimmed = [t for t in out.trims if not t.startswith("still over")]
+    console.print(
+        f"[bold]CV:[/bold] {out.cv_pdf.pages} page(s), {bullets} bullets, {len(out.plan.projects)} projects"
+        + (f", {len(trimmed)} item(s) trimmed to fit" if trimmed else "")
+    )
+    if len(trimmed) != len(out.trims):
+        console.print(f"[red]![/red] The CV is still longer than {config.output.page_limit} page(s).")
+    console.print(f"[bold]Letter:[/bold] {out.letter.words} words, {out.letter_pdf.pages} page(s)")
+    console.print(f"\n[green]✓[/green] {_shown(config, out.final_cv)}")
+    console.print(f"[green]✓[/green] {_shown(config, out.final_letter)}")
+    console.print(
+        f"[dim]Every line and the claims behind it: {_shown(config, out.folder / 'iterations' / '01' / 'trace.md')}[/dim]"
+    )

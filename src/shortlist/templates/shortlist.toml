@@ -9,6 +9,7 @@ language = "en"
 cv_theme = "engineeringresumes"   # any RenderCV theme
 letter_template = "default"
 page_limit = 1
+paper = "a4"                # or "us-letter"
 
 [loop]
 threshold = 7.5             # stop when the judge's score reaches this

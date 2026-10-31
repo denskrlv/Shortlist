@@ -7,6 +7,7 @@ file format stays stable as features land.
 from __future__ import annotations
 
 import tomllib
+from typing import Literal
 from pathlib import Path
 
 import pydantic
@@ -28,6 +29,7 @@ class OutputConfig(_Section):
     cv_theme: str = "engineeringresumes"
     letter_template: str = "default"
     page_limit: int = 1
+    paper: Literal["a4", "us-letter"] = "a4"
 
 
 class LoopConfig(_Section):
