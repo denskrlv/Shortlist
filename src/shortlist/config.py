@@ -52,6 +52,7 @@ class ModelsConfig(_Section):
     generator: str = "opus"
     verifier: str = "sonnet"
     judge: str = "sonnet"
+    importer: str = "sonnet"  # drafts toolbox files in `toolbox import-github`
 
 
 class LimitsConfig(_Section):

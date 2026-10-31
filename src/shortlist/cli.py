@@ -11,9 +11,11 @@ from rich.table import Table
 
 from shortlist import doctor as doctor_checks
 from shortlist.config import Config, ConfigError, load_config
-from shortlist.llm import ClaudeCLIBackend
+from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend
 from shortlist.toolbox.check import check_toolbox
 from shortlist.toolbox.claims import build_claims
+from shortlist.toolbox.github import GhClient, GitHubError, RepoSummary, list_repos
+from shortlist.toolbox.github_import import ImportResult, import_repos
 from shortlist.toolbox.loader import Toolbox, load_toolbox
 from shortlist.toolbox.scaffold import init_project
 
@@ -59,6 +61,11 @@ def _config() -> Config:
 
 def _load(path: Path | None) -> Toolbox:
     return load_toolbox(path or _config().toolbox_path)
+
+
+def _backend(config: Config, *, cache: bool = True) -> LLMBackend:
+    backend = ClaudeCLIBackend()
+    return CachedBackend(backend, config.root / ".shortlist-cache" / "llm") if cache else backend
 
 
 @app.command()
@@ -122,3 +129,112 @@ def toolbox_claims(
         table.add_row(claim.id, claim.kind, claim.text)
     console.print(table)
     console.print(f"\n{len(claims)} claims.")
+
+
+def parse_selection(text: str, repos: list[RepoSummary]) -> list[RepoSummary]:
+    """Turn "1,3,5-6" or "eve-lm,Facet" (or a mix) into repos, in list order."""
+    by_name = {r.name.lower(): r for r in repos}
+    picked: set[int] = set()
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        if part.lower() in by_name:
+            picked.add(repos.index(by_name[part.lower()]))
+            continue
+        bounds = part.split("-")
+        if len(bounds) <= 2 and all(b.strip().isdigit() for b in bounds):
+            low, high = int(bounds[0]), int(bounds[-1])
+            if 1 <= low <= high <= len(repos):
+                picked.update(range(low - 1, high))
+                continue
+        raise typer.BadParameter(f"{part!r} is neither a repo name nor a number between 1 and {len(repos)}")
+    return [repos[i] for i in sorted(picked)]
+
+
+def _repo_table(repos: list[RepoSummary]) -> Table:
+    table = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+    for column in ("#", "repo", "★", "pushed", "language", ""):
+        table.add_column(column, no_wrap=True)
+    table.add_column("description", overflow="ellipsis", no_wrap=True, max_width=60)
+    for i, repo in enumerate(repos, 1):
+        flags = " ".join(f for f, on in (("fork", repo.is_fork), ("private", repo.is_private)) if on)
+        table.add_row(
+            str(i), repo.name, str(repo.stars), repo.pushed_at[:10], repo.language or "", flags, repo.description
+        )
+    return table
+
+
+@toolbox_app.command("import-github")
+def toolbox_import_github(
+    repos: Annotated[
+        str | None, typer.Option(help="Comma-separated repo names or list numbers. Skips the picker.")
+    ] = None,
+    limit: Annotated[int, typer.Option(help="How many top-ranked repos the picker preselects.")] = 6,
+    owner: Annotated[str | None, typer.Option(help="GitHub user or org (default: the logged-in gh user).")] = None,
+    author: Annotated[str | None, typer.Option(help="Whose commits date the project (default: gh user).")] = None,
+    model: Annotated[str | None, typer.Option(help="Model alias (default: models.importer).")] = None,
+    overwrite: Annotated[bool, typer.Option(help="Redraft existing draft files. Reviewed files are never touched.")] = False,
+    dry_run: Annotated[bool, typer.Option(help="Print the drafts instead of writing them.")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Accept the preselection without asking.")] = False,
+    cache: Annotated[bool, typer.Option(help="Reuse cached LLM replies for unchanged repos.")] = True,
+    path: ToolboxOption = None,
+) -> None:
+    """Draft projects/<repo>.md files from your GitHub repos, for you to review."""
+    config = _config()
+    toolbox_path = path or config.toolbox_path
+    try:
+        gh = GhClient()
+        login = gh.login() if not (owner and author) else ""
+        owner, author = owner or login, author or login
+        with console.status(f"Listing {owner}'s repositories…"):
+            candidates = list_repos(gh, owner)
+    except GitHubError as e:
+        console.print(f"[red]GitHub error:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    if not candidates:
+        console.print(f"No repositories found for {owner}.")
+        raise typer.Exit(code=1)
+
+    if repos:
+        selected = parse_selection(repos, candidates)
+    else:
+        console.print(_repo_table(candidates))
+        preselected = [i for i, r in enumerate(candidates, 1) if not r.is_fork][:limit]
+        default = ",".join(map(str, preselected))
+        answer = default if yes else typer.prompt("\nRepos to import (numbers or names, comma-separated)", default=default)
+        selected = parse_selection(answer, candidates)
+    if not selected:
+        console.print("Nothing selected.")
+        raise typer.Exit()
+
+    def report(result: ImportResult) -> None:
+        styles = {"created": "green", "updated": "green", "preview": "cyan", "skipped": "dim", "failed": "red"}
+        shown = result.path.relative_to(toolbox_path) if result.path.is_relative_to(toolbox_path) else result.path
+        style = styles[result.action]
+        console.print(f"[{style}]{result.action:<8}[/{style}] {shown}  [dim]{result.detail}[/dim]")
+        if result.action == "preview":
+            console.print(result.markdown, markup=False, highlight=False)
+
+    model = model or config.models.importer
+    with console.status(f"Drafting {len(selected)} project(s) with {model} (about 20–60 s each, 3 at a time)…"):
+        results = import_repos(
+            gh,
+            _backend(config, cache=cache),
+            selected,
+            toolbox_path=toolbox_path,
+            author=author,
+            model=model,
+            overwrite=overwrite,
+            dry_run=dry_run,
+            on_done=report,
+        )
+    for result in results:
+        if result.action == "skipped":
+            report(result)
+
+    if any(r.action in ("created", "updated") for r in results):
+        console.print(
+            "\nThe drafts are [bold]status: draft[/bold], so nothing from them is used yet. Check each highlight "
+            "(lines marked [bold]TODO verify[/bold] are inferred), add metrics where marked, "
+            "then set `status: reviewed` and run [bold]shortlist toolbox check[/bold]."
+        )
+    if any(r.action == "failed" for r in results):
+        raise typer.Exit(code=1)

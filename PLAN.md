@@ -163,6 +163,13 @@ links: { demo: https://… }
 3. An LLM drafts `projects/<slug>.md` with `status: draft`. Anything it infers rather than reads is marked `<!-- TODO verify -->`. Metrics are **never** invented; it leaves `<!-- add metric? -->` placeholders.
 4. You edit the files and flip them to `status: reviewed`. Only then do they become usable claims.
 
+As built in M2 (`toolbox/github.py` + `toolbox/github_import.py`, prompt in `prompts/import_project.md`, model `models.importer`):
+- **Picker.** Forks are listed, ranked last and not preselected; you can still pick them by number or name. Archived repos are hidden.
+- **Dates and role come from code.** Dates are the largest burst of your commits: a gap over 120 days starts a new burst, so later README touch-ups don't stretch the period, and a burst ending within the last 30 days becomes `present`. The role is "Sole developer" or "Contributor (N-person team)", based on contributor counts.
+- **Each highlight carries a verbatim `source:` quote.** Code checks that quote against the repo. A highlight gets `TODO verify` when the quote is missing or not found in the repo, when one of its numbers doesn't appear in the repo, or when it comes from a team project.
+- **Overwrite rules.** Reviewed files are never overwritten. Drafts are only replaced with `--overwrite`. A repo that already has a file under a different name is matched by its `repo:` URL.
+- **Other options.** `--dry-run` previews without writing. LLM replies are cached in `.shortlist-cache/llm`.
+
 ---
 
 ## 6. Pipeline details

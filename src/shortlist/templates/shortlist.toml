@@ -29,6 +29,7 @@ selector = "sonnet"
 generator = "opus"
 verifier = "sonnet"
 judge = "sonnet"
+importer = "sonnet"          # toolbox import-github
 
 [limits]
 keyword_max_repeats = 3
