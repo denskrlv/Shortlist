@@ -1,0 +1,40 @@
+# Shortlist configuration. Every key is optional; these are the defaults.
+
+[toolbox]
+path = "toolbox"            # can point to a separate private repo
+
+[output]
+language = "en"
+cv_theme = "engineeringresumes"   # any RenderCV theme
+letter_template = "default"
+page_limit = 1
+
+[loop]
+threshold = 7.5             # stop when the judge's score reaches this
+max_iterations = 4
+plateau_delta = 0.3         # stop when an iteration improves less than this
+
+[gate]
+max_missing_must_haves = 1
+min_coverage = 0.6
+
+[judge]
+letter_weight = 0.15
+samples = 1
+
+[models]                    # Claude Code model aliases
+parser = "sonnet"
+gate = "sonnet"
+selector = "sonnet"
+generator = "opus"
+verifier = "sonnet"
+judge = "sonnet"
+
+[limits]
+keyword_max_repeats = 3
+skills_max_items = 18
+
+[tracker]
+db_path = "shortlist.db"
+ui_port = 8765
+ghosted_after_days = 21

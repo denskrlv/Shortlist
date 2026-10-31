@@ -10,6 +10,7 @@ dependencies = [
     "rich>=13.7",
     "rendercv[full]>=2.8",
     "pypdf>=5.0",
+    "python-frontmatter>=1.3.0",
 ]
 
 [project.scripts]

@@ -83,13 +83,12 @@ Every LLM call goes through one wrapper:
 ```
 Shortlist/
 ├─ pyproject.toml                  # uv, Python 3.12, entry point `shortlist`
-├─ shortlist.example.toml          # copied to shortlist.toml by `shortlist init`
 ├─ PLAN.md, README.md, NOTICE      # NOTICE: Apache attribution for ported Resume-Matcher bits
 ├─ src/shortlist/
 │  ├─ cli.py                       # Typer app
 │  ├─ config.py                    # pydantic-settings, TOML + CLI overrides
 │  ├─ llm/{backend.py, claude_cli.py, fake.py, cache.py}
-│  ├─ toolbox/{models.py, loader.py, claims.py, github_import.py, check.py}
+│  ├─ toolbox/{models.py, loader.py, claims.py, check.py, scaffold.py, github_import.py}
 │  ├─ job/{ingest.py, parse.py}
 │  ├─ pipeline/{gate.py, select.py, generate.py, verify.py, judge.py, loop.py, scoring.py}
 │  ├─ ats/{extract.py, keywords.py, stuffing.py}     # deterministic, no LLM
@@ -97,8 +96,8 @@ Shortlist/
 │  ├─ report.py
 │  ├─ tracker/{models.py, db.py, snapshot.py}        # SQLModel over shortlist.db
 │  ├─ web/{app.py, routes.py, templates/*.html, static/}  # FastAPI + Jinja2 + HTMX
+│  ├─ templates/{shortlist.toml, toolbox/}  # scaffold copied by `shortlist init`
 │  └─ prompts/{parse,gate,select,generate_cv,generate_letter,verify,judge_cv,judge_letter,import_project}.md
-├─ templates/toolbox/              # commented scaffold files for `init`
 ├─ tests/{unit/, fixtures/, evals/jobs/*.md, evals/expected.yaml}
 ├─ toolbox/        (gitignored by default; path configurable → can be its own private repo)
 ├─ applications/   (gitignored) one folder per job run
@@ -128,7 +127,8 @@ type: project
 name: Realtime Transit Tracker
 status: reviewed            # draft | reviewed. Draft files are NEVER used for generation
 repo: https://github.com/denskrlv/transit-tracker
-period: { start: 2024-03, end: 2024-09 }
+start: 2024-03
+end: 2024-09
 role: Sole developer         # verifier checks verbs like "led" against this
 stack: [Python, FastAPI, PostgreSQL, Redis, Docker]
 tags: [backend, data, realtime]
@@ -150,7 +150,8 @@ links: { demo: https://… }
 - **`experience/*.md` frontmatter:** `company, title, location, employment_type, start, end, tags`. The body has the same `## Highlights` / `## Angles` / `## Private notes` sections.
 - **`education/*.md` frontmatter:** `institution, degree, field, start, end, grade, thesis, coursework[]`.
 - **`skills.md` frontmatter:** `technical: [{name, level: expert|proficient|familiar, years, evidence: [projects/slug, experience/slug]}]`, `languages: [{name, level}]`, `certifications: [{name, issuer, date}]`.
-- **`preferences.md` frontmatter:** `target_roles[], seniority[], locations[], remote: remote|hybrid|onsite-ok, salary_min, dealbreakers: {keywords: [...], onsite_only: bool, …}`.
+- **`preferences.md` frontmatter:** `target_roles[], seniority[], locations[], remote: remote|hybrid|onsite-ok, salary_min, salary_currency, dealbreakers: {keywords: [...], reject_onsite_only: bool, excluded_locations: [...]}`.
+- **Every file** may also set `status: draft|reviewed` (default `reviewed`) and `tags: []`. Unknown frontmatter keys are errors, so typos surface in `toolbox check`.
 
 **Claim index.** At load time, every `Highlights` bullet (plus each structured fact such as a title, date or degree) becomes a claim with a stable ID, `<file-slug>#<short-hash-of-text>`. You never write IDs by hand. Generated bullets must cite claim IDs, and the verifier checks against them.
 
