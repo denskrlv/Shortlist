@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Shortlist: personal data and local state
+toolbox/
+applications/
+shortlist.db
+shortlist.toml
+.shortlist-cache/

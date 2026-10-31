@@ -1,0 +1,411 @@
+# Shortlist: Plan
+
+## 1. Context
+
+Tailoring a CV and cover letter for each job by hand is slow, and it's hard to judge honestly whether a job is worth applying to. **Shortlist** is a personal CLI. You give it a job description (text, a file or a URL) and it:
+1. checks the fit quickly and stops early if the job clearly isn't a match,
+2. builds a tailored 1-page CV and a cover letter using **only** facts from your local "toolbox",
+3. runs an independent, strict "recruiter/ATS judge" and improves the documents in a loop,
+4. returns PDFs and a report: the final score, the score history, the gaps that no rewording can fix, and a go/no-go,
+5. records every job in a local tracker with a **web UI** (`shortlist ui`). It shows each job's status, the exact CV and letter you sent, and totals such as the number of jobs applied to. This data feeds later calibration.
+
+**Decisions you made:**
+- **LLM access:** your Claude Code subscription, via headless `claude -p`. No API key needed.
+- **Output format:** PDF only.
+- **Language:** English only. `language` stays in the config so others can be added later.
+- **Toolbox:** Markdown files you write yourself, plus a GitHub importer that drafts the project files.
+
+The repo is currently empty apart from the README and .gitignore. Tooling available: `gh` (logged in as `denskrlv`), `uv`, `claude` 2.1.308. System Python is 3.9, so `uv` will manage Python 3.12.
+
+---
+
+## 2. Research: what to reuse
+
+| Option | License, activity | What it gives us | Cons | Verdict | Integration effort |
+|---|---|---|---|---|---|
+| **[RenderCV](https://github.com/rendercv/rendercv)** | MIT, ~18k★, v2.8, active | YAML → Typst → PDF. ATS-friendly themes (`engineeringresumes`, `classic`, `sb2nov`). Schema validation. `pip install` with Typst bundled, so no TeX needed | Doesn't do cover letters. Needs Python ≥3.10 | **Reuse** as the CV renderer | Low |
+| **[Resume-Matcher](https://github.com/srbhr/Resume-Matcher)** | Apache-2.0, ~29k★, pushed yesterday | Deterministic ATS score (`services/ats.py`: keyword 40%, skills 20%, title 15%, sections 15%, date consistency 10%). PDF "round-trip" parse check (`ats_parse/`). "Attested keyword" rule: a keyword missing from the master CV needs an explicit "I have this" before it can appear (`keyword_forcing.py`). Fact-violation checks | A full FastAPI + Next.js web app, not a library. No independent judge, no iteration loop | **Adapt ideas and port small pieces** (ATS heuristics, round-trip check), with an Apache NOTICE attribution. Don't depend on it whole | Medium for the ported pieces. High (not worth it) for the whole app |
+| **[amanattar/resume-tailoring-skill](https://github.com/amanattar/resume-tailoring-skill)** | MIT, 126★ | A Claude skill built on "truth-preserving optimization". Confidence-scored matching of experience to requirements. "Branching discovery" questions that surface undocumented experience | Interactive skill, not a pipeline. No separate judge | **Borrow prompt ideas** (matching strategy, discovery questions for `toolbox gaps`) | Low |
+| **[Paramchoudhary/ResumeSkills](https://github.com/Paramchoudhary/ResumeSkills)** | MIT, ~3k★ | 22 skills, including `job-description-analyzer`, `resume-quantifier`, `cover-letter-generator`, `resume-ats-optimizer` | ATS-optimizer-style prompts push keyword insertion, which conflicts with our anti-stuffing rule | **Borrow fragments** for the JD-parsing and letter prompts. Skip the ATS optimizer | Low |
+| **[JSON Resume schema](https://github.com/jsonresume/resume-schema)** | MIT | A standard resume format | It's a resume format, not a knowledge base: no private notes, no per-job angles, no per-claim evidence | **Skip** as the toolbox format. RenderCV YAML is our output format | n/a |
+
+Also looked at and skipped: [olegvg/resume-tailor-plugin](https://github.com/olegvg/resume-tailor-plugin) (MIT, small, overlaps with the skills above), [AutoCustomizeResume](https://github.com/avishj/AutoCustomizeResume) (AGPL-3.0 and LaTeX-based), [Bespoke](https://github.com/nilomadison/bespoke) and [resume-hacker](https://github.com/Divish1032/resume-hacker) (very new, 0–1★). None of them has an independent judge plus a stop-when-hopeless loop, and that's the core of this tool, so we build the pipeline and reuse the renderer and heuristics.
+
+---
+
+## 3. Architecture
+
+```
+ JD (text/file/URL)
+   │ ingest (trafilatura for URLs; paste fallback)
+   ▼
+ parse ──► JobSpec (must-haves, nice-to-haves, keywords, seniority, tone, red flags)
+   │
+ gate ───► dealbreakers (deterministic) + must-have coverage (LLM w/ toolbox claim index)
+   │        └─ clearly poor → STOP with reasons (override with --force)
+   ▼
+ select ─► SelectionPlan (which claims/projects/roles, emphasis angle, legit keywords)
+   │
+   ▼  ┌──────────────────────── loop (≤ max_iterations) ────────────────────────┐
+ generate (CV JSON + letter JSON, each bullet cites claim IDs)                  │
+   ▼                                                                            │
+ render (RenderCV → PDF; Typst letter) → enforce 1 page (trim pass)             │
+   ▼                                                                            │
+ verify (deterministic + LLM fact check) ── unsupported → repair/drop           │
+   ▼                                                                            │
+ anti-gaming checks (stuffing detector, deterministic ATS metrics)              │
+   ▼                                                                            │
+ judge (separate claude -p, empty cwd, no tools, sees ONLY JD + PDF text)       │
+   ▼                                                                            │
+ score in code (weights, caps, penalties) → stop? ── no → fixable feedback ─────┘
+   ▼ yes
+ report.md + best iteration's PDFs ──► tracker DB (SQLite) ◄── shortlist ui (local web app)
+```
+
+### LLM layer (`claude -p`)
+Every LLM call goes through one wrapper:
+`claude -p --output-format json --json-schema <schema> --system-prompt <role prompt> --tools "" --model <alias> --no-session-persistence --strict-mcp-config --disable-slash-commands --setting-sources ""`
+- Each call runs as a **fresh subprocess in an empty temp directory**, so no project CLAUDE.md, tools, MCP servers or session history leak in. `--bare` would isolate better, but it only works with an API key, not with OAuth.
+- Model per role comes from the config. Defaults: generator `opus`, judge `sonnet` (a different model from the generator, to reduce shared bias), parser/gate/verifier `sonnet`.
+- If the output fails schema validation, retry up to 2 times. Responses are cached on disk, keyed by a hash of (prompt, model, schema), so re-runs and tests are cheap.
+- A `LLMBackend` protocol has two implementations: `ClaudeCLIBackend` and a `FakeBackend` (scripted responses for tests). An Anthropic API backend can be added later.
+
+### Judge independence
+- It runs in a separate process with its own system prompt, an empty working directory and no tools.
+- **Input:** the JD text, the text *extracted from the rendered PDF* (what an ATS would actually parse, via `pypdf`), and the letter text. Nothing else.
+- **It never sees:** the toolbox, private notes, the generator's reasoning, the iteration number, or earlier scores and feedback (no anchoring).
+- It returns per-criterion scores with quoted evidence. **The overall score is computed in code** from the weights below, so the judge can't hand-wave a total.
+
+---
+
+## 4. Folder structure
+
+```
+Shortlist/
+├─ pyproject.toml                  # uv, Python 3.12, entry point `shortlist`
+├─ shortlist.example.toml          # copied to shortlist.toml by `shortlist init`
+├─ PLAN.md, README.md, NOTICE      # NOTICE: Apache attribution for ported Resume-Matcher bits
+├─ src/shortlist/
+│  ├─ cli.py                       # Typer app
+│  ├─ config.py                    # pydantic-settings, TOML + CLI overrides
+│  ├─ llm/{backend.py, claude_cli.py, fake.py, cache.py}
+│  ├─ toolbox/{models.py, loader.py, claims.py, github_import.py, check.py}
+│  ├─ job/{ingest.py, parse.py}
+│  ├─ pipeline/{gate.py, select.py, generate.py, verify.py, judge.py, loop.py, scoring.py}
+│  ├─ ats/{extract.py, keywords.py, stuffing.py}     # deterministic, no LLM
+│  ├─ render/{cv.py, letter.py, templates/letter.typ}
+│  ├─ report.py
+│  ├─ tracker/{models.py, db.py, snapshot.py}        # SQLModel over shortlist.db
+│  ├─ web/{app.py, routes.py, templates/*.html, static/}  # FastAPI + Jinja2 + HTMX
+│  └─ prompts/{parse,gate,select,generate_cv,generate_letter,verify,judge_cv,judge_letter,import_project}.md
+├─ templates/toolbox/              # commented scaffold files for `init`
+├─ tests/{unit/, fixtures/, evals/jobs/*.md, evals/expected.yaml}
+├─ toolbox/        (gitignored by default; path configurable → can be its own private repo)
+├─ applications/   (gitignored) one folder per job run
+└─ shortlist.db    (gitignored) tracker database
+```
+
+---
+
+## 5. Toolbox schema
+
+The best fit for "Markdown I write myself" is **one Markdown file per entity, with YAML frontmatter for the structured fields and a prose body**. One file per project or role keeps diffs small, lets the GitHub importer write one file per repo, and lets the selector load only what it needs.
+
+```
+toolbox/
+├─ profile.md            # name, email, phone, location, links, headline variants
+├─ skills.md             # tech skills w/ level + years + evidence refs; spoken languages; certifications
+├─ preferences.md        # target roles, seniority, locations, remote, salary floor, dealbreakers
+├─ experience/<company-role>.md
+├─ projects/<slug>.md
+└─ education/<slug>.md
+```
+
+**Example: `projects/<slug>.md`**
+```markdown
+---
+type: project
+name: Realtime Transit Tracker
+status: reviewed            # draft | reviewed. Draft files are NEVER used for generation
+repo: https://github.com/denskrlv/transit-tracker
+period: { start: 2024-03, end: 2024-09 }
+role: Sole developer         # verifier checks verbs like "led" against this
+stack: [Python, FastAPI, PostgreSQL, Redis, Docker]
+tags: [backend, data, realtime]
+links: { demo: https://… }
+---
+## Problem
+…
+## What I did
+…
+## Highlights            <!-- each bullet = one claim; facts and numbers live here -->
+- Reduced p95 API latency from 800 ms to 120 ms by adding a Redis cache layer.
+- Served ~2,000 daily users across 3 cities.
+## Angles                <!-- how to pitch for different job types -->
+- backend: caching, API design
+- data: ingestion pipeline of GTFS feeds
+## Private notes         <!-- never sent anywhere except the generator, never rendered -->
+- Don't mention the client name.
+```
+- **`experience/*.md` frontmatter:** `company, title, location, employment_type, start, end, tags`. The body has the same `## Highlights` / `## Angles` / `## Private notes` sections.
+- **`education/*.md` frontmatter:** `institution, degree, field, start, end, grade, thesis, coursework[]`.
+- **`skills.md` frontmatter:** `technical: [{name, level: expert|proficient|familiar, years, evidence: [projects/slug, experience/slug]}]`, `languages: [{name, level}]`, `certifications: [{name, issuer, date}]`.
+- **`preferences.md` frontmatter:** `target_roles[], seniority[], locations[], remote: remote|hybrid|onsite-ok, salary_min, dealbreakers: {keywords: [...], onsite_only: bool, …}`.
+
+**Claim index.** At load time, every `Highlights` bullet (plus each structured fact such as a title, date or degree) becomes a claim with a stable ID, `<file-slug>#<short-hash-of-text>`. You never write IDs by hand. Generated bullets must cite claim IDs, and the verifier checks against them.
+
+**`shortlist toolbox check`** validates the frontmatter (pydantic) and lists highlights without a metric, files still in `draft`, skills with no evidence, and dangling references.
+
+### GitHub bootstrap: `shortlist toolbox import-github`
+1. `gh repo list denskrlv --json name,description,primaryLanguage,languages,stargazerCount,pushedAt,repositoryTopics,isFork --limit 100`. Skip forks and archived repos, rank by recency and stars, and let you pick (or pass `--repos a,b,c`).
+2. For each repo: README (`gh api repos/{o}/{r}/readme`), languages, your commit count and date range (`gh api repos/{o}/{r}/commits?author=denskrlv`), and the top-level file tree (to detect the stack from `pyproject.toml`, `package.json`, `Dockerfile`).
+3. An LLM drafts `projects/<slug>.md` with `status: draft`. Anything it infers rather than reads is marked `<!-- TODO verify -->`. Metrics are **never** invented; it leaves `<!-- add metric? -->` placeholders.
+4. You edit the files and flip them to `status: reviewed`. Only then do they become usable claims.
+
+---
+
+## 6. Pipeline details
+
+1. **Ingest.** Plain text, a file (`.md`, `.txt`, `.pdf`), or a URL. URLs go through `httpx` + `trafilatura`. If the page needs a login or JavaScript (LinkedIn, some Workday sites), it fails clearly and asks you to paste the text. Everything is saved to `applications/<date>-<company>-<role>/jd.md`.
+2. **Parse → `JobSpec`:** title, company, seniority, location/remote, `must_haves[{id, text, keywords}]`, `nice_to_haves[]`, keywords, stack, values/tone, red flags, salary if stated.
+3. **Gate.** First a deterministic check of `preferences.dealbreakers` (location, onsite, salary below the floor, blocked keywords). Then an LLM pass classifies each must-have as *covered / partial / missing*, citing claim IDs.
+   It **stops** if a dealbreaker is hit, or if `missing_must_haves > gate.max_missing` (default 1), or if `coverage < gate.min_coverage` (default 0.6). It prints the reasons. `--force` continues anyway.
+4. **Select → `SelectionPlan`:** chosen roles, projects and claim IDs in order; an emphasis angle; a skills subset; a headline; a must-have → claims map; and *allowed keywords*, meaning JD keywords that have toolbox evidence. Keywords without evidence are listed as gaps and never injected.
+5. **Generate.** CV content as JSON (a subset of the RenderCV model), where every bullet carries `sources: [claim_ids]`. Companies, titles, dates and degrees are **copied from the toolbox by code, never written by the LLM**. The letter is JSON paragraphs with sources, ≤350 words, matched to the company's tone.
+6. **Render.** RenderCV renders the CV PDF with the configured theme; a small Typst template renders the letter. If the CV runs past `page_limit`, a "trim" call removes the lowest-value bullets (up to 2 tries; this doesn't count as an iteration).
+7. **Verify (no-fabrication gate)** runs before every judge call.
+   - *Deterministic:* every cited ID exists; every number or percentage in a bullet appears in its cited claims; every listed skill is in `skills.md`; no employer or title outside the toolbox; leadership verbs match the claim's `role`.
+   - *LLM verifier* (a separate call): for each bullet and its cited claims, it returns supported / overstated / unsupported.
+   - Unsupported or overstated bullets get one repair attempt, then they're dropped. The judge never scores a document with an unsupported claim.
+8. **Anti-gaming checks (code):** no JD keyword appears more than 3 times; the skills section stays within N items; no keyword without evidence; keyword density is reported. A failure sends the draft back as a hard fix before judging. Deterministic ATS metrics (adapted from Resume-Matcher) are reported for information: keyword coverage, title match, sections present, date consistency, and PDF round-trip readability.
+9. **Judge**: see section 7.
+10. **Loop**: see section 8.
+
+---
+
+## 7. Judge rubric
+
+The system prompt casts the judge as a senior technical recruiter screening 200 applicants for this one role, who forwards only about 10%. Calibration statement: *"A competent but generic CV for a reasonable match scores 5–6. 8 means top 10% of applicants for this role. 9+ is rare. Score what is on the page, not what the candidate might have. Penalize keyword lists without evidence."* The prompt also includes 2 few-shot calibration examples (a mediocre CV scored about 5, a strong one about 8).
+
+**CV rubric (weights sum to 100):**
+
+| Criterion | Weight | 3 looks like | 6 looks like | 9 looks like |
+|---|---|---|---|---|
+| Must-have coverage | 30 | Several must-haves absent or only named in a skills list | Most must-haves shown, 1 weak or only implied | Every must-have shown with concrete evidence in roles or projects |
+| Relevance of experience | 20 | Mostly unrelated domain or role type | Related, but the key work is buried or diluted | The top third of the page is directly what this job does |
+| Evidence of impact | 15 | Duties only ("responsible for…") | Some outcomes, few numbers | Most bullets show outcome + scale/metric + how |
+| Keyword/ATS match (natural) | 10 | Core terms missing, or obviously stuffed | Main terms present, some synonyms mismatched | The JD's terms used naturally, in context, title aligned |
+| Seniority fit | 10 | Clearly too junior or senior; scope mismatch | Plausible, but scope or ownership unclear | Scope, ownership and years match the level |
+| Clarity & formatting | 5 | Dense, inconsistent, hard to scan | Clean, but some long or vague bullets | Scannable in 10 s, consistent, tight |
+| Overall impression | 10 | Would not forward | Maybe pile | Would forward to the hiring manager today |
+
+**Cover letter rubric (0–10)**, blended in at `judge.letter_weight` (default 0.15): specificity to this company and role 30, evidence tied to the must-haves 30, tone fit 15, concision and structure 15, no clichés or generic filler 10.
+
+**Scoring in code:**
+`cv = Σ wᵢ·sᵢ / 100`, `total = (1−lw)·cv + lw·letter − penalties`.
+- **Caps** make real gaps impossible to talk around: ≥1 must-have judged missing caps the total at 6.0; ≥2 caps it at 4.0.
+- **Penalties:** stuffing flagged by the judge or detector costs 0.5–2.0.
+- The judge also returns a **verdict** (`advance` / `reject at screening`) and **weaknesses**, each tagged `fixable_by_rewording` or `real_gap`, with a concrete suggested fix.
+
+---
+
+## 8. Iteration loop and stop conditions
+
+```
+best = None; history = []
+for i in 1..max_iterations (default 4):
+    draft  = generate(selection, fixes=feedback)       # fixes = fixable weaknesses + verifier/stuffing hard fixes
+    pdf    = render_and_fit(draft)
+    draft  = verify_and_repair(draft)                  # must pass
+    assert anti_gaming_ok(draft)                       # else counts as a hard fix, regenerate once
+    j      = judge(jd_text, extract_text(pdf), letter) # fresh process, no history
+    s      = score(j); history.append(s); best = max(best, s)
+    if s >= threshold (default 7.5) and j.verdict == advance:   stop PASS
+    if no fixable weaknesses remain:                          stop NO_FIXABLE
+    if i >= 2 and s - prev_best < plateau_delta (0.3):        stop PLATEAU
+    feedback = [w for w in j.weaknesses if w.fixable_by_rewording]   # real gaps go to the report, not the generator
+output best iteration (not the last)
+```
+- **The generator never sees numeric scores**, only concrete fixes. That makes it harder for the loop to optimize toward the judge's quirks.
+- **Recommendation:**
+  - **GO:** PASS.
+  - **STRETCH:** within 1.0 of the threshold, no must-have missing, and the remaining gaps are minor.
+  - **NO-GO:** PLATEAU or NO_FIXABLE below the threshold. The report lists the `real_gap` items as *"what no rewording can fix"*.
+
+---
+
+## 9. Output
+
+`applications/2026-11-02-acme-backend-engineer/`
+- `jd.md`, `job.json`, `gate.json`, `selection.json`
+- `iterations/01/{cv.json, cv.pdf, letter.json, letter.pdf, verify.json, ats.json, judge.json}`, `02/…`
+- `final/Denis_Krylov_CV_Acme.pdf`, `final/Denis_Krylov_Cover_Letter_Acme.pdf`
+- `report.md` contains:
+  - the verdict (GO/STRETCH/NO-GO) and final score;
+  - a score history table (per iteration, per criterion);
+  - must-have coverage;
+  - real gaps vs fixed weaknesses;
+  - verification summary, including the list of reworded claims for you to eyeball;
+  - ATS metrics.
+
+---
+
+## 9a. Application tracker and local web UI
+
+**Data (SQLite `shortlist.db`, via SQLModel):**
+- `Job`: id, company, title, location, source_url, jd_path, parsed `job.json`, created_at.
+- `Run`: one row per `gate`/`apply` run. Fields: job_id, verdict (GO/STRETCH/NO-GO/GATED), final score, score history (JSON), per-criterion scores, must-have coverage, real gaps, config used (threshold, models, theme), application dir.
+- `Application`: job_id, run_id, status, applied_at, channel (company site / LinkedIn / referral / email), contact, salary discussed, notes.
+- `StatusEvent`: application_id, from → to, at, note. This gives a full timeline.
+- `Document`: application_id, kind (cv | letter), path, sha256, frozen_at.
+
+**Statuses:** `generated → applied → screening → interview → offer → accepted`, plus `rejected`, `ghosted` (auto-suggested after N days without an update, configurable), `withdrawn` and `skipped` (for NO-GO jobs you decided not to pursue).
+
+**How data gets in:**
+- `apply` and `gate` write `Job` + `Run` automatically, so every NO-GO is kept too, which is useful later.
+- **Applying is always your action.** The tool never submits anything. You click "Mark as applied" in the UI or run `shortlist track applied <id>`.
+- At that point the final CV and letter PDFs are **frozen**: copied to `applications/<job>/sent/` and hashed. Later regenerations can't change what you actually sent.
+- Manual entry is available for jobs you applied to outside the tool: paste the JD and upload the CV/letter PDF you used.
+
+**UI (`shortlist ui` → http://127.0.0.1:8765, bound to localhost only):**
+- **Dashboard:**
+  - total applied (the headline number);
+  - counts by status;
+  - applications per week (a small chart);
+  - response rate (screening or further ÷ applied);
+  - interview rate;
+  - average score of applied jobs vs jobs that got a response.
+- **Jobs table:** company, role, score, verdict, status, applied date, and days since the last update. You can filter by status or verdict, search, and sort.
+- **Job detail page:**
+  - the JD;
+  - score history and per-criterion scores;
+  - gaps and the report;
+  - **embedded PDF viewers** for the sent CV and letter, with downloads;
+  - the status timeline with quick-change buttons, and editable notes.
+- **Stack:** FastAPI + Jinja2 templates + HTMX + Pico.css, served from the same Python package. No JS build step, no separate frontend.
+- **Export:** `GET /export.csv` and `shortlist track export` for later analysis.
+
+**Later use of the data:**
+- Recalibrate the judge threshold against real outcomes (which scores got callbacks).
+- Find which projects or angles correlate with responses.
+- Show follow-up reminders.
+
+---
+
+## 10. Tech stack
+
+**Python 3.12 (via uv)**, because RenderCV, trafilatura and pypdf are all Python, pydantic gives us the JSON schemas for `--json-schema` for free, and the project stays a single language.
+
+Libraries:
+- `typer` (CLI)
+- `pydantic` + `pydantic-settings` (models, config)
+- `rendercv` (CV PDF)
+- `typst` (letter PDF)
+- `python-frontmatter` + `markdown-it-py` (toolbox parsing)
+- `httpx` + `trafilatura` (URLs)
+- `pypdf` (text extraction and page count)
+- `rapidfuzz` (keyword and synonym matching)
+- `rich` (console output)
+- `sqlmodel` (tracker DB)
+- `fastapi` + `uvicorn` + `jinja2` (local UI; HTMX and Pico.css vendored as static files)
+- `pytest` (tests)
+
+## 11. CLI
+
+```
+shortlist init                                  # scaffold toolbox/ + shortlist.toml
+shortlist toolbox import-github [--repos a,b] [--limit 6]
+shortlist toolbox check                         # validate, list drafts/missing metrics
+shortlist gate <jd-file|url|->                  # parse + gate only (cheap go/no-go)
+shortlist apply <jd-file|url|-> [--threshold 7.5] [--max-iter 4] [--force]
+                [--template engineeringresumes] [--model-generator opus] [--model-judge sonnet]
+shortlist judge <cv.pdf> <jd-file|url>          # score ANY CV, e.g. your current one (calibration)
+shortlist report <application-dir>              # re-print a past report
+shortlist ui [--port 8765]                      # local tracker web app
+shortlist track list [--status applied]         # tracker from the terminal
+shortlist track applied <id> [--channel linkedin] [--note "..."]   # freezes sent PDFs
+shortlist track set <id> <status> [--note "..."]
+shortlist track add --jd <file|url> --cv <pdf> [--letter <pdf>]    # job applied outside the tool
+shortlist track export [--out jobs.csv]
+```
+
+## 12. Configuration (`shortlist.toml`)
+
+```toml
+[toolbox]  path = "toolbox"
+[output]   language = "en"; cv_theme = "engineeringresumes"; letter_template = "default"; page_limit = 1
+[loop]     threshold = 7.5; max_iterations = 4; plateau_delta = 0.3
+[gate]     max_missing_must_haves = 1; min_coverage = 0.6
+[judge]    letter_weight = 0.15; samples = 1          # samples>1 → median (later)
+[models]   parser = "sonnet"; gate = "sonnet"; selector = "sonnet"; generator = "opus"; verifier = "sonnet"; judge = "sonnet"
+[limits]   keyword_max_repeats = 3; skills_max_items = 18
+[tracker]  db_path = "shortlist.db"; ui_port = 8765; ghosted_after_days = 21
+```
+Every key can be overridden from the CLI.
+
+---
+
+## 13. Milestones (build order)
+
+| # | Milestone | Done when |
+|---|---|---|
+| M0 | **Spike** (½ day): the `claude -p` wrapper and a RenderCV render | A schema-valid JSON reply comes back over the subscription. An isolation test passes (the judge, asked "what do you know about the user/project?", knows nothing). A sample 1-page PDF renders |
+| M1 | Toolbox: models, loader, claim index, `init`, `toolbox check`, templates | Your hand-written files load, and `check` reports sensible issues |
+| M2 | `toolbox import-github` | Drafts exist for your ~6 repos, and you review them |
+| M3 | Ingest + parse + gate → `shortlist gate` | The first useful output: an honest go/no-go per JD |
+| M4 | Select + generate + render + verify → `apply --max-iter 1` | A 1-page CV and letter PDF, with every bullet traced to a claim |
+| M5 | Judge + scoring + `shortlist judge` | Calibration: your current CV and the sample CVs land in the expected ranges |
+| M6 | Loop + stop conditions + anti-gaming + report + tracker DB writes and `track` CLI → **MVP** | A full `apply` run produces the report and final PDFs and is recorded. `track applied` freezes the PDFs |
+| M7 | Local web UI: dashboard, jobs table, job detail with PDF viewer, status changes, manual add, CSV export | `shortlist ui` shows the total applied, and status changes persist |
+| M8 | Eval run on 5 real JDs (section 14) | Every expected outcome is met, and all 5 runs appear in the tracker |
+
+## 14. Testing strategy
+
+- **Unit tests (no LLM, via `FakeBackend`):**
+  - toolbox parsing and claim IDs;
+  - number tracing, the stuffing detector, page fitting;
+  - weighted scoring, caps and penalties;
+  - **loop stop logic** with scripted judge scores, one test each for PASS, PLATEAU, NO_FIXABLE and max iterations.
+- **Fabrication red-team:** a fixture of about 10 mutated bullets (an invented metric, an inflated number, "led" where the claim says contributor, an unknown employer, an unlisted skill). The verifier must flag all of them. This runs as a test against the real verifier prompt, with responses cached.
+- **Judge calibration:**
+  - Score your current generic CV, a deliberately weak CV and a strong-match CV against the same JD. Expected: weak ≤4, generic 5–6.5, strong ≥7.5, in that order.
+  - Run the same input 3 times and expect a spread of ≤0.7. If the spread is larger, enable `samples=3` with the median.
+- **End-to-end evals:** `tests/evals/jobs/` holds 5 real JDs, with the expected outcomes in `expected.yaml`:
+  1. & 2. Strong matches: GO, ≥7.5 within ≤4 iterations, zero unsupported claims.
+  3. A stretch role: STRETCH or NO-GO, with honest gaps listed.
+  4. **Clearly unqualified** (for example a staff-level role in a domain you've never worked in, or one requiring a PhD + 8 years): **the gate stops it** before any generation, with reasons.
+  5. A dealbreaker (for example onsite-only in a city outside your preferences): the deterministic gate stops it.
+- **Manual review** for every eval: read each CV bullet next to its cited claim. Run with `make eval`.
+- **Tracker tests:**
+  - DB layer with a temporary SQLite file: status transitions, freezing (hash unchanged after a re-run), and the dashboard counts (`total applied` excludes `generated`/`skipped`).
+  - Web routes through FastAPI's `TestClient`: dashboard, list filters, status change, PDF serving restricted to the applications dir.
+  - A short manual click-through in the browser.
+
+## 15. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Subscription rate limits / latency (about 10–15 `claude -p` calls per run, a few minutes) | Response cache, a cheap `gate` before `apply`, and `sonnet` for most roles |
+| Isolation leaks in `claude -p` (user-level memory or CLAUDE.md) | Empty, neutrally named temp cwd, `--setting-sources ""`, `--tools ""`. **M0 result:** no project, CLAUDE.md, memory or tools reach the call (only `StructuredOutput`, which carries the JSON reply). Claude Code still injects the account email and generic machine info (OS, date, temp cwd), and no subscription-compatible flag removes them. That reveals nothing about the toolbox or earlier iterations, so it is allowed, and role prompts tell the model to ignore it. `shortlist doctor` re-checks this. Fallback: API key + `--bare` |
+| Same model family judging its own kind of output | Separate context, a different model alias from the generator, a judge that sees only PDF text, code-computed totals. Later: an optional judge from another provider |
+| Judge leniency, drift or variance | Anchors, few-shot calibration, the calibration test set, caps, optional median of N |
+| Goodhart (the loop optimizes for the judge, not a real recruiter) | The generator never sees scores, the stuffing detector, output of the best iteration rather than the last, and your final review |
+| Subtle overstatement slips past the verifier | Role-verb check against the claim's `role`, number tracing, and a "reworded claims" list in the report for you to scan |
+| URL scraping fails (LinkedIn, Workday) | Clear error with a paste fallback (`shortlist apply -`) |
+| Output quality is capped by the toolbox | `toolbox check` flags missing metrics. Later: a `toolbox gaps` command that asks discovery questions |
+| Personal data in a possibly public repo | `toolbox/`, `applications/` and `shortlist.db` are gitignored by default, and the toolbox path is configurable (a separate private repo works) |
+| The UI exposes personal data on the network | Bound to 127.0.0.1 only, no auth needed locally, and file serving restricted to paths inside `applications/` |
+| Tracker and files drift apart (folder moved or deleted) | Paths are stored relative to the project. The UI flags missing files. Frozen copies are kept in `sent/` |
+
+## 16. Later (after MVP)
+
+- DOCX output (`python-docx` from the same CV JSON).
+- More languages and market conventions (Dutch, German).
+- An Anthropic API backend.
+- Judge `samples=3` with the median, or a judge from another provider.
+- `toolbox gaps`: discovery questions about undocumented experience (idea from amanattar's skill).
+- Company research (values, tech blog) for the letter.
+- Batch mode for multiple JDs.
+- Use the tracker data: recalibrate the threshold against real callbacks, find which projects or angles get responses, follow-up reminders, and a "run apply" button in the UI.
+- LinkedIn data-export import.
+- Interview-prep notes generated from the gaps.
