@@ -19,7 +19,9 @@ from typing import TYPE_CHECKING, TextIO
 from sqlalchemy import Engine
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from .models import STATUSES, WAITING, Application, Document, Job, Run, StatusEvent, now
+from .models import RESPONDED, STATUSES, WAITING, Application, Document, Job, Run, StatusEvent, now
+
+INTERVIEWED = ("interview", "offer", "accepted")
 
 if TYPE_CHECKING:
     from shortlist.config import Config
@@ -48,6 +50,27 @@ class JobRow:
     @property
     def status(self) -> str:
         return self.application.status if self.application else "–"
+
+
+@dataclass
+class Dashboard:
+    jobs: int
+    total_applied: int
+    by_status: dict[str, int]
+    weekly: list[tuple[dt.date, int]]  # Monday of each week → applications sent that week, oldest first
+    responded: int  # applied jobs that ever reached screening or further
+    interviewed: int
+    ghosted_suggested: int
+    avg_score_applied: float | None  # judge score of the documents you sent
+    avg_score_responded: float | None
+
+    @property
+    def response_rate(self) -> float | None:
+        return self.responded / self.total_applied if self.total_applied else None
+
+    @property
+    def interview_rate(self) -> float | None:
+        return self.interviewed / self.total_applied if self.total_applied else None
 
 
 @dataclass
@@ -289,6 +312,60 @@ class Tracker:
             jobs = len(s.exec(select(Job)).all())
         counts = {status: sum(a.status == status for a in apps) for status in STATUSES}
         return {"jobs": jobs, "total_applied": sum(a.applied_at is not None for a in apps), **counts}
+
+    def dashboard(self, *, weeks: int = 12, today: dt.date | None = None) -> Dashboard:
+        """Totals for the UI. Responses count from the timeline, so a rejection after an interview still counts."""
+        today = today or dt.date.today()
+        with self._session() as s:
+            apps = s.exec(select(Application)).all()
+            events = s.exec(select(StatusEvent)).all()
+            runs = {r.id: r for r in s.exec(select(Run)).all()}
+            jobs = len(s.exec(select(Job)).all())
+        reached: dict[int, set[str]] = {}
+        for e in events:
+            reached.setdefault(e.application_id, set()).add(e.to_status)
+        applied = [a for a in apps if a.applied_at is not None]
+        responded = [a for a in applied if reached.get(a.id, set()) & set(RESPONDED)]
+        interviewed = [a for a in applied if reached.get(a.id, set()) & set(INTERVIEWED)]
+
+        def avg_score(group: list[Application]) -> float | None:
+            scores = [runs[a.run_id].score for a in group if a.run_id in runs and runs[a.run_id].score is not None]
+            return round(sum(scores) / len(scores), 2) if scores else None
+
+        monday = today - dt.timedelta(days=today.weekday())
+        starts = [monday - dt.timedelta(weeks=n) for n in range(weeks - 1, -1, -1)]
+        weekly = {start: 0 for start in starts}
+        for a in applied:
+            day = a.applied_at.date()
+            start = day - dt.timedelta(days=day.weekday())
+            if start in weekly:
+                weekly[start] += 1
+        quiet = [a for a in apps if a.status in WAITING and (now() - a.updated_at).days >= self.ghosted_after_days]
+        return Dashboard(
+            jobs=jobs,
+            total_applied=len(applied),
+            by_status={status: sum(a.status == status for a in apps) for status in STATUSES},
+            weekly=list(weekly.items()),
+            responded=len(responded),
+            interviewed=len(interviewed),
+            ghosted_suggested=len(quiet),
+            avg_score_applied=avg_score(applied),
+            avg_score_responded=avg_score(responded),
+        )
+
+    def update_application(self, job_id: int, **fields: str) -> Application:
+        """Edit the free-text fields: channel, contact, salary, notes."""
+        allowed = {"channel", "contact", "salary", "notes"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise TrackerError(f"Can't edit {', '.join(sorted(unknown))}.")
+        with self._session() as s:
+            app = self._application(s, job_id)
+            for name, value in fields.items():
+                setattr(app, name, value.strip())
+            s.add(app)  # not a status change, so `updated_at` (and the ghosted clock) stays
+            s.commit()
+            return app
 
     def export_csv(self, out: TextIO) -> int:
         fields = [

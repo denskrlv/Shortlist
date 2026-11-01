@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="title-row">
+  <div>
+    <h1>Dashboard</h1>
+    <div class="muted">{{ stats.jobs }} job{{ 's' if stats.jobs != 1 }} tracked</div>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="card stat hero">
+    <div class="label">Applied</div>
+    <div class="value">{{ stats.total_applied }}</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Response rate</div>
+    <div class="value">{{ '%.0f%%' % (stats.response_rate * 100) if stats.response_rate is not none else '–' }}</div>
+    <div class="muted small">{{ stats.responded }} reached screening or further</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Interview rate</div>
+    <div class="value">{{ '%.0f%%' % (stats.interview_rate * 100) if stats.interview_rate is not none else '–' }}</div>
+    <div class="muted small">{{ stats.interviewed }} got an interview</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Avg score, applied</div>
+    <div class="value">{{ '%.1f' % stats.avg_score_applied if stats.avg_score_applied is not none else '–' }}</div>
+    <div class="muted small">got a response: {{ '%.1f' % stats.avg_score_responded if stats.avg_score_responded is not none else '–' }}</div>
+  </div>
+</div>
+
+<div class="two">
+  <div class="card">
+    <h2>Applications per week</h2>
+    {% set n = stats.weekly | length %}
+    {% set w = 600 %}{% set h = 160 %}{% set slot = w / n %}
+    <svg class="chart" viewBox="0 0 {{ w }} {{ h + 34 }}" role="img" aria-label="Applications per week, last {{ n }} weeks">
+      {% for start, count in stats.weekly %}
+        {% set bh = (count / peak * h) if peak else 0 %}
+        {% set x = loop.index0 * slot + slot * 0.18 %}
+        <rect class="bar" x="{{ x }}" y="{{ h - bh + 14 }}" width="{{ slot * 0.64 }}" height="{{ bh }}" rx="3">
+          <title>Week of {{ start.strftime('%d %b') }}: {{ count }}</title>
+        </rect>
+        {% if count %}<text class="count" x="{{ x + slot * 0.32 }}" y="{{ h - bh + 9 }}" text-anchor="middle">{{ count }}</text>{% endif %}
+        <text class="axis" x="{{ x + slot * 0.32 }}" y="{{ h + 30 }}" text-anchor="middle">{{ start.strftime('%d %b') }}</text>
+      {% endfor %}
+    </svg>
+    {% if not peak %}<p class="muted small">Nothing sent in the last {{ n }} weeks.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>By status</h2>
+    <ul class="status-list">
+      {% for status in statuses %}{% if stats.by_status[status] %}
+        <li><a href="/jobs?status={{ status }}"><span class="pill {{ status }}">{{ status }}</span></a><span>{{ stats.by_status[status] }}</span></li>
+      {% endif %}{% endfor %}
+    </ul>
+    {% if not stats.by_status.values() | select | list %}<p class="muted small">No applications yet.</p>{% endif %}
+  </div>
+</div>
+
+{% if quiet %}
+<div class="card">
+  <h2>No news for a while</h2>
+  <p class="muted small">No status change in {{ ghosted_days }}+ days: follow up, or mark them ghosted.</p>
+  <table>
+    {% for r in quiet %}
+    <tr>
+      <td><a href="/jobs/{{ r.job.id }}">{{ r.job.company }}</a> · {{ r.job.title }}</td>
+      <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
+      <td class="num">{{ r.days_since_update }} days</td>
+      <td class="num">
+        <form class="inline" method="post" action="/jobs/{{ r.job.id }}/status">
+          <input type="hidden" name="status" value="ghosted">
+          <button class="secondary" type="submit">Mark ghosted</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Recently applied</h2>
+  {% if recent %}
+  <table>
+    {% for r in recent %}
+    <tr>
+      <td><a href="/jobs/{{ r.job.id }}">{{ r.job.company }}</a></td>
+      <td>{{ r.job.title }}</td>
+      <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
+      <td class="num muted">{{ r.application.applied_at.strftime('%Y-%m-%d') }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Nothing yet. After you send an application, mark it as applied on its job page or with <code>shortlist track applied &lt;id&gt;</code>.</p>
+  {% endif %}
+</div>
+{% endblock %}

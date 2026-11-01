@@ -216,3 +216,35 @@ def test_cli_track_add(tmp_path, monkeypatch):
     assert "tracked as job 1, status applied" in result.output
     [row] = Tracker.from_config(Config(root=tmp_path)).rows()
     assert row.application.applied_at == dt.datetime(2026, 10, 20, 12)
+
+
+def test_dashboard_metrics(tracker, config, tmp_path):
+    for name, total in (("a", 8.0), ("b", 6.0), ("c", 7.0)):
+        folder = tmp_path / "applications" / name
+        jd = JobText(text=f"{name} " * 200, origin="x")
+        tracker.record_apply(JOB, jd, folder, GATE, apply_output(folder, total), config)
+    a, b, _ = (r.job.id for r in reversed(tracker.rows()))
+    today = dt.date(2026, 11, 4)  # a Wednesday
+    tracker.mark_applied(a, at=dt.datetime(2026, 11, 2, 9))
+    tracker.mark_applied(b, at=dt.datetime(2026, 10, 20, 9))
+    tracker.set_status(a, "interview")
+    tracker.set_status(a, "rejected")  # still counts as a response and an interview
+    stats = tracker.dashboard(weeks=4, today=today)
+    assert (stats.jobs, stats.total_applied, stats.responded, stats.interviewed) == (3, 2, 1, 1)
+    assert stats.response_rate == 0.5 and stats.by_status["generated"] == 1
+    assert stats.weekly == [
+        (dt.date(2026, 10, 12), 0), (dt.date(2026, 10, 19), 1), (dt.date(2026, 10, 26), 0), (dt.date(2026, 11, 2), 1)
+    ]  # fmt: skip
+    assert (stats.avg_score_applied, stats.avg_score_responded) == (7.0, 8.0)
+
+
+def test_editing_details_keeps_the_ghosted_clock(tracker, config, tmp_path):
+    folder = tmp_path / "applications" / "a"
+    tracker.record_apply(JOB, JD, folder, GATE, apply_output(folder), config)
+    tracker.mark_applied(1, at=dt.datetime.now() - dt.timedelta(days=31))
+    tracker.update_application(1, contact="Sam (recruiter)", notes="  follow up  ")
+    [row] = tracker.rows()
+    assert row.application.contact == "Sam (recruiter)" and row.application.notes == "follow up"
+    assert row.ghosted_suggested
+    with pytest.raises(TrackerError):
+        tracker.update_application(1, status="offer")

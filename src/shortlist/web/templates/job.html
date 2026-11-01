@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% set job = row.job %}{% set app = row.application %}
+{% block title %}{{ job.company }} · {{ job.title }} · Shortlist{% endblock %}
+{% block content %}
+<div class="title-row">
+  <div>
+    <div class="muted small"><a href="/jobs">Jobs</a> / {{ job.id }}</div>
+    <h1>{{ job.title }}</h1>
+    <div class="muted">
+      {{ job.company }}{% if job.location %} · {{ job.location }}{% endif %}
+      {% if job.source_url and job.source_url.startswith(('http://', 'https://')) %} · <a href="{{ job.source_url }}" rel="noreferrer noopener" target="_blank">posting</a>{% endif %}
+    </div>
+  </div>
+  <div>
+    {% if latest and latest.score is not none %}<span class="score {{ score_class(latest.score) }}" style="font-size:1.6rem">{{ '%.2f' % latest.score }}</span><span class="muted"> / 10</span>{% endif %}
+    {% if row.run %}<span class="pill {{ row.run.verdict }}">{{ row.run.verdict }}</span>{% endif %}
+    {% if app %}<span class="pill {{ app.status }}">{{ app.status }}</span>{% endif %}
+  </div>
+</div>
+
+<div class="two">
+  <div>
+    <div class="card">
+      <h2>{{ 'Sent documents' if d.documents else 'Documents (not sent yet)' }}</h2>
+      {% if documents %}
+        <div class="tabs">
+          {% for kind, url, doc in documents %}
+            <a class="small" href="{{ url }}?download=1">Download {{ 'CV' if kind == 'cv' else 'cover letter' }}</a>
+          {% endfor %}
+        </div>
+        {% for kind, url, doc in documents %}
+          {% set label = 'CV' if kind == 'cv' else 'Cover letter' %}
+          <details id="{{ kind }}" {{ 'open' if loop.first }}>
+            <summary>{{ label }}</summary>
+            <object class="pdf" data="{{ url }}#navpanes=0&amp;view=FitH" type="application/pdf" aria-label="{{ label }} PDF">
+              <p><a href="{{ url }}">Open the {{ label }} PDF</a></p>
+            </object>
+            {% if doc %}<p class="muted small">Frozen {{ doc.frozen_at.strftime('%Y-%m-%d') }} · sha256 <code>{{ doc.sha256[:16] }}…</code></p>{% endif %}
+          </details>
+        {% endfor %}
+      {% else %}
+        <p class="muted">No PDFs for this job{{ ': the gate stopped it before anything was written' if row.run and row.run.verdict == 'GATED' }}.</p>
+      {% endif %}
+    </div>
+
+    {% if latest %}
+    <div class="card table-wrap">
+      <h2>Judge scores <span class="muted small">(best of {{ latest.iterations }} iteration{{ 's' if latest.iterations != 1 }}, stopped {{ latest.stop_reason }})</span></h2>
+      {% if latest.history | length > 1 %}
+        <p class="small">History: {% for s in latest.history %}<span class="score {{ score_class(s) }}">{{ '%.2f' % s }}</span>{{ ' → ' if not loop.last }}{% endfor %}</p>
+      {% endif %}
+      <table>
+        <thead><tr><th>Criterion</th><th class="num">Weight</th><th class="num">Score</th></tr></thead>
+        <tbody>
+          {% for name, weight in criteria %}{% if name in latest.criteria %}
+            <tr><td>{{ name.replace('_', ' ') }}</td><td class="num muted">{{ weight }}</td><td class="num">{{ '%g' % latest.criteria[name] }}</td></tr>
+          {% endif %}{% endfor %}
+          {% for name, weight in letter_criteria %}{% if 'letter_' ~ name in latest.criteria %}
+            <tr><td>letter: {{ name.replace('_', ' ') }}</td><td class="num muted">{{ weight }}</td><td class="num">{{ '%g' % latest.criteria['letter_' ~ name] }}</td></tr>
+          {% endif %}{% endfor %}
+        </tbody>
+      </table>
+      {% if latest.real_gaps %}
+        <h2 style="margin-top:1rem">What no rewording can fix</h2>
+        <ul>{% for gap in latest.real_gaps %}<li>{{ gap }}</li>{% endfor %}</ul>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if report %}
+    <div class="card">
+      <details>
+        <summary>Full report</summary>
+        <div class="report">{{ report | markdown | safe }}</div>
+      </details>
+    </div>
+    {% endif %}
+
+    {% if jd %}
+    <div class="card">
+      <details>
+        <summary>Job description</summary>
+        <div class="jd">{{ jd }}</div>
+      </details>
+    </div>
+    {% endif %}
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Status</h2>
+      {% if app and app.applied_at %}
+        <p class="small">Applied {{ app.applied_at.strftime('%Y-%m-%d') }}{% if app.channel %} via {{ app.channel }}{% endif %}.</p>
+      {% endif %}
+      {% if not app or not app.applied_at %}
+        {% if row.run and row.run.cv_path %}
+        <form method="post" action="/jobs/{{ job.id }}/status">
+          <input type="hidden" name="status" value="applied">
+          <div class="row">
+            <label>Channel <input name="channel" placeholder="company site, LinkedIn…" value="{{ app.channel if app }}"></label>
+            <label>Date <input type="date" name="date" value="{{ today }}"></label>
+          </div>
+          <label>Note <input name="note" placeholder="optional"></label>
+          <p><button type="submit">Mark as applied</button></p>
+          <p class="muted small">This freezes the CV and letter above into <code>sent/</code>, so later runs can't change what you sent.</p>
+        </form>
+        {% endif %}
+      {% endif %}
+      {% if next_steps %}
+      <div class="actions">
+        {% for step in next_steps %}
+        <form class="inline" method="post" action="/jobs/{{ job.id }}/status">
+          <input type="hidden" name="status" value="{{ step }}">
+          <button class="secondary" type="submit">{{ step | capitalize }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <details>
+        <summary class="small">Other status, with a note or date</summary>
+        <form method="post" action="/jobs/{{ job.id }}/status">
+          <div class="row">
+            <label>Status
+              <select name="status">{% for s in statuses %}{% if s != 'applied' %}<option value="{{ s }}" {{ 'selected' if app and s == app.status }}>{{ s }}</option>{% endif %}{% endfor %}</select>
+            </label>
+            <label>Date <input type="date" name="date" value="{{ today }}"></label>
+          </div>
+          <label>Note <input name="note"></label>
+          <p><button class="secondary" type="submit">Save status</button></p>
+        </form>
+      </details>
+
+      {% if d.events %}
+      <h2 style="margin-top:1rem">Timeline</h2>
+      <ul class="timeline">
+        {% for e in d.events | reverse %}
+        <li>
+          <span class="pill {{ e.to_status }}">{{ e.to_status }}</span>
+          <span class="muted small">{{ e.at.strftime('%Y-%m-%d') }}</span>
+          {% if e.note %}<div class="small">{{ e.note }}</div>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+
+    {% if app %}
+    <div class="card">
+      <h2>Details</h2>
+      <form method="post" action="/jobs/{{ job.id }}/details">
+        <div class="row">
+          <label>Channel <input name="channel" value="{{ app.channel }}"></label>
+          <label>Contact <input name="contact" value="{{ app.contact }}"></label>
+        </div>
+        <label>Salary discussed <input name="salary" value="{{ app.salary }}"></label>
+        <label>Notes <textarea name="notes">{{ app.notes }}</textarea></label>
+        <p><button class="secondary" type="submit">Save</button></p>
+      </form>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h2>Runs</h2>
+      <ul class="timeline">
+        {% for r in d.runs | reverse %}
+        <li>
+          <span class="pill {{ r.verdict }}">{{ r.verdict }}</span>
+          <span class="small">{{ r.kind }}{% if r.score is not none %} · {{ '%.2f' % r.score }}{% endif %}</span>
+          <span class="muted small">{{ r.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
+          {% for reason in r.reasons %}<div class="small muted">{{ reason }}</div>{% endfor %}
+        </li>
+        {% else %}
+        <li class="muted small">Added by hand, no runs.</li>
+        {% endfor %}
+      </ul>
+      <p class="muted small">Folder: <code>{{ job.folder }}</code></p>
+    </div>
+  </div>
+</div>
+{% endblock %}

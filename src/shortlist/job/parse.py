@@ -66,6 +66,17 @@ class JobSpec(ParsedJob):
             data[key] = [{"id": f"{prefix}{i}", **req} for i, req in enumerate(data[key], 1)]
         return cls.model_validate(data)
 
+    @classmethod
+    def manual(cls, title: str, company: str, location: str = "") -> JobSpec:
+        """A bare spec for a job you name yourself (manual tracking, no LLM)."""
+        empty = {key: [] for key in ("must_haves", "nice_to_haves", "responsibilities", "keywords", "stack", "logistics", "red_flags")}
+        return cls.from_parsed(
+            ParsedJob(
+                title=title, company=company, location=location, remote="unknown", seniority="unknown",
+                employment_type="", tone="", language="en", **empty,
+            )  # fmt: skip
+        )
+
     def requirement(self, req_id: str) -> Requirement | None:
         return next((r for r in self.must_haves + self.nice_to_haves if r.id == req_id), None)
 

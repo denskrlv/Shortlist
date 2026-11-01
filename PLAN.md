@@ -367,6 +367,30 @@ output best iteration (not the last)
 - **Commands:** `track list [--status] [--verdict]` (with "(ghosted?)" after `tracker.ghosted_after_days` without an update in applied/screening), `track show <id>`, `track set <id> <status>` (`applied` goes through freezing), `track add --jd --cv [--letter]` (parses the JD, freezes your PDFs), and `track export [--out]`.
 - **Storage.** Times are naive local time. Paths are relative to the project root.
 
+**As built in M7** (`web/app.py`, `web/templates/`, `web/static/style.css`, `shortlist ui`):
+- **No JavaScript and no external assets.** Pages are rendered on the server, and every action is a plain HTML form that posts and redirects. One hand-written stylesheet follows the system light/dark setting. The weekly chart is inline SVG. HTMX and Pico.css turned out to be unnecessary, so nothing is vendored or downloaded.
+- **Pages:**
+  - Dashboard: total applied, response rate, interview rate, average score of sent applications vs those that got a response, applications per week (12 weeks), counts by status, jobs gone quiet with a "Mark ghosted" button, recently applied.
+  - Jobs table: search, status and verdict filters, sortable columns.
+  - Job page:
+    - an embedded PDF viewer for the sent documents (or the generated ones, before sending), with downloads and the frozen hash;
+    - per-criterion judge scores and score history;
+    - real gaps, and the full report rendered from Markdown;
+    - the JD;
+    - "Mark as applied" (which freezes the PDFs), one-click next-status buttons, any status with a note and date, the timeline, editable channel/contact/salary/notes, and the list of runs.
+  - Add: paste a JD and upload the PDFs you sent. With a company and role filled in, no LLM call is made; otherwise the parser reads the JD (about 20 s).
+  - `GET /export.csv`.
+- **Metrics.** "Responded" and "interviewed" come from the status timeline, so a rejection after an interview still counts as both.
+- **Ghosted clock.** Editing notes doesn't reset it; only status changes do.
+- **Safety:**
+  - The server binds to 127.0.0.1.
+  - A Host check (`TrustedHostMiddleware`) blocks DNS rebinding.
+  - Cross-site posts are refused (by Origin or `Sec-Fetch-Site`), so another tab can't change your tracker.
+  - Files are served only from inside `applications/`.
+  - Markdown is rendered with raw HTML disabled, and the JD is shown as escaped text.
+  - Posting URLs must be http(s).
+- **`shortlist ui [--port] [--no-open]`** starts uvicorn and opens the browser. `track add` also got `--company`/`--title` to skip parsing.
+
 **Later use of the data:**
 - Recalibrate the judge threshold against real outcomes (which scores got callbacks).
 - Find which projects or angles correlate with responses.

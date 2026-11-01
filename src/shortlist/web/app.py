@@ -1,0 +1,265 @@
+"""The local tracker UI (PLAN.md §9a): `shortlist ui` → http://127.0.0.1:8765.
+
+Server-rendered pages and plain HTML forms (post, then redirect), no JavaScript
+and no external assets. Bound to localhost; requests with a foreign Host or a
+cross-site Origin are refused, and files are served only from `applications/`.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlencode, urlparse
+
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from markdown_it import MarkdownIt
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from shortlist.applications import application_dir, read_jd, write_jd, write_json
+from shortlist.config import Config
+from shortlist.job.ingest import IngestError, JobText, MIN_CHARS
+from shortlist.job.parse import JobSpec, parse_job
+from shortlist.llm import LLMBackend, LLMError
+from shortlist.pipeline.scoring import CV_WEIGHTS, LETTER_WEIGHTS
+from shortlist.tracker import STATUSES, Tracker, TrackerError
+
+HERE = Path(__file__).parent
+LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+# Next steps offered as one-click buttons; every status stays reachable from the full form.
+NEXT_STEPS = {
+    "generated": ["skipped"],
+    "applied": ["screening", "interview", "rejected", "ghosted", "withdrawn"],
+    "screening": ["interview", "rejected", "ghosted", "withdrawn"],
+    "interview": ["offer", "rejected", "withdrawn"],
+    "offer": ["accepted", "withdrawn"],
+    "ghosted": ["screening", "interview", "rejected"],
+}
+SORTS = {
+    "updated": lambda r: r.days_since_update,
+    "company": lambda r: r.job.company.lower(),
+    "score": lambda r: -(r.run.score if r.run and r.run.score is not None else -1),
+    "status": lambda r: STATUSES.index(r.status) if r.status in STATUSES else len(STATUSES),
+    "applied": lambda r: -(r.application.applied_at.timestamp() if r.application and r.application.applied_at else 0),
+    "created": lambda r: -r.job.id,
+}
+
+_markdown = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+
+
+def _date(value: str) -> dt.datetime | None:
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        return dt.datetime.combine(dt.date.fromisoformat(value), dt.time(12))
+    except ValueError as e:
+        raise TrackerError(f"Not a date: {value} (use YYYY-MM-DD).") from e
+
+
+def _back(path: str, **params: str) -> RedirectResponse:
+    query = urlencode({k: v for k, v in params.items() if v})
+    return RedirectResponse(f"{path}?{query}" if query else path, status_code=303)
+
+
+def score_class(score: float | None, threshold: float) -> str:
+    if score is None:
+        return ""
+    return "good" if score >= threshold else "close" if score >= threshold - 1 else "low"
+
+
+def create_app(
+    config: Config,
+    *,
+    backend: Callable[[], LLMBackend] | None = None,
+    allowed_hosts: list[str] | None = None,
+) -> FastAPI:
+    """`backend` makes the LLM client for parsing pasted job descriptions (only needed by Add)."""
+    tracker = Tracker.from_config(config)
+    applications = config.applications_path.resolve()
+    hosts = allowed_hosts or LOCAL_HOSTS
+    app = FastAPI(title="Shortlist", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)  # DNS rebinding
+
+    @app.middleware("http")
+    async def same_origin_posts(request: Request, call_next):
+        # Another site open in your browser must not be able to post forms here.
+        if request.method == "POST":
+            origin = request.headers.get("origin")
+            if request.headers.get("sec-fetch-site") == "cross-site" or (origin and urlparse(origin).hostname not in hosts):
+                return Response("Cross-site request refused.", status_code=403)
+        return await call_next(request)
+
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    templates = Jinja2Templates(directory=HERE / "templates")
+    templates.env.filters["markdown"] = _markdown.render
+    templates.env.globals.update(statuses=STATUSES, threshold=config.loop.threshold, ghosted_days=config.tracker.ghosted_after_days)
+    templates.env.globals["score_class"] = lambda score: score_class(score, config.loop.threshold)
+
+    def page(request: Request, name: str, **context) -> HTMLResponse:
+        context |= {"msg": request.query_params.get("msg", ""), "error": request.query_params.get("error", "")}
+        return templates.TemplateResponse(request, name, context)
+
+    def file_url(stored: str | None) -> str | None:
+        if not stored:
+            return None
+        path = tracker.path(stored).resolve()
+        return f"/files/{tracker.rel(path)}" if path.is_file() and path.is_relative_to(applications) else None
+
+    @app.get("/", response_class=HTMLResponse)
+    def dashboard(request: Request):
+        stats = tracker.dashboard()
+        peak = max((n for _, n in stats.weekly), default=0)
+        recent = sorted((r for r in tracker.rows() if r.application and r.application.applied_at), key=SORTS["applied"])[:5]
+        quiet = [r for r in tracker.rows() if r.ghosted_suggested]
+        return page(request, "dashboard.html", stats=stats, peak=peak, recent=recent, quiet=quiet)
+
+    @app.get("/jobs", response_class=HTMLResponse)
+    def jobs(request: Request, status: str = "", verdict: str = "", q: str = "", sort: str = "created"):
+        rows = tracker.rows(status=status or None, verdict=verdict or None)
+        if q:
+            needle = q.lower()
+            rows = [r for r in rows if needle in f"{r.job.company} {r.job.title} {r.job.location}".lower()]
+        rows.sort(key=SORTS.get(sort, SORTS["created"]))
+        verdicts = sorted({r.run.verdict for r in tracker.rows() if r.run})
+        return page(
+            request, "jobs.html", rows=rows, status=status, verdict=verdict, q=q, sort=sort, verdicts=verdicts,
+            total_applied=tracker.dashboard().total_applied,
+        )  # fmt: skip
+
+    @app.get("/jobs/{job_id}", response_class=HTMLResponse)
+    def job_detail(request: Request, job_id: int):
+        try:
+            detail = tracker.detail(job_id)
+        except TrackerError as e:
+            raise HTTPException(404, str(e)) from e
+        folder = tracker.path(detail.row.job.folder)
+        jd_path, report_path = folder / "jd.md", folder / "report.md"
+        apply_runs = [r for r in detail.runs if r.kind == "apply"]
+        latest = apply_runs[-1] if apply_runs else None
+        app_row = detail.row.application
+        sent_run = next((r for r in detail.runs if app_row and r.id == app_row.run_id), latest)
+        documents = [(d.kind, file_url(d.path), d) for d in detail.documents]
+        if not documents and sent_run:
+            documents = [(k, file_url(p), None) for k, p in (("cv", sent_run.cv_path), ("letter", sent_run.letter_path))]
+        return page(
+            request,
+            "job.html",
+            d=detail,
+            row=detail.row,
+            jd=read_jd(jd_path) if jd_path.exists() else None,
+            report=report_path.read_text(encoding="utf-8") if report_path.exists() else None,
+            latest=latest,
+            apply_runs=apply_runs,
+            criteria=[(name, w) for name, w in CV_WEIGHTS.items()],
+            letter_criteria=[(name, w) for name, w in LETTER_WEIGHTS.items()],
+            documents=[(k, url, doc) for k, url, doc in documents if url],
+            next_steps=NEXT_STEPS.get(detail.row.status, []),
+            today=dt.date.today().isoformat(),
+        )
+
+    @app.post("/jobs/{job_id}/status")
+    def change_status(
+        job_id: int,
+        status: Annotated[str, Form()],
+        note: Annotated[str, Form()] = "",
+        date: Annotated[str, Form()] = "",
+        channel: Annotated[str, Form()] = "",
+    ):
+        try:
+            if status == "applied":
+                _, docs = tracker.mark_applied(job_id, channel=channel, note=note, at=_date(date))
+                msg = f"Marked as applied; {len(docs)} document(s) frozen in sent/."
+            else:
+                tracker.set_status(job_id, status, note=note, at=_date(date))
+                msg = f"Status: {status}."
+        except TrackerError as e:
+            return _back(f"/jobs/{job_id}", error=str(e))
+        return _back(f"/jobs/{job_id}", msg=msg)
+
+    @app.post("/jobs/{job_id}/details")
+    def edit_details(
+        job_id: int,
+        channel: Annotated[str, Form()] = "",
+        contact: Annotated[str, Form()] = "",
+        salary: Annotated[str, Form()] = "",
+        notes: Annotated[str, Form()] = "",
+    ):
+        try:
+            tracker.update_application(job_id, channel=channel, contact=contact, salary=salary, notes=notes)
+        except TrackerError as e:
+            return _back(f"/jobs/{job_id}", error=str(e))
+        return _back(f"/jobs/{job_id}", msg="Saved.")
+
+    @app.get("/add", response_class=HTMLResponse)
+    def add_form(request: Request):
+        return page(request, "add.html", today=dt.date.today().isoformat(), can_parse=backend is not None)
+
+    @app.post("/add")
+    async def add(
+        jd: Annotated[str, Form()],
+        cv: UploadFile,
+        letter: UploadFile | None = None,
+        company: Annotated[str, Form()] = "",
+        title: Annotated[str, Form()] = "",
+        location: Annotated[str, Form()] = "",
+        url: Annotated[str, Form()] = "",
+        channel: Annotated[str, Form()] = "",
+        date: Annotated[str, Form()] = "",
+        note: Annotated[str, Form()] = "",
+    ):
+        text = jd.strip()
+        try:
+            if url.strip() and not url.strip().startswith(("http://", "https://")):
+                raise TrackerError("The posting URL must start with http:// or https://.")
+            if len(text) < MIN_CHARS:
+                raise IngestError(f"The job description is too short ({len(text)} characters); paste all of it.")
+            uploads = {"cv": cv} | ({"letter": letter} if letter is not None and letter.filename else {})
+            for kind, upload in uploads.items():
+                if not (upload.filename or "").lower().endswith(".pdf"):
+                    raise TrackerError(f"The {kind} must be a PDF.")
+            if company.strip() and title.strip():
+                job = JobSpec.manual(title.strip(), company.strip(), location.strip())
+            elif backend is not None:
+                job = parse_job(backend(), text, model=config.models.parser)  # ~20 s with claude -p
+            else:
+                raise TrackerError("Enter the company and the role (parsing isn't available here).")
+            when = _date(date)
+            folder = application_dir(applications, job.company, job.title, jd_text=text)
+            write_jd(folder, text, url.strip() or "pasted in the UI")
+            write_json(folder / "job.json", job)
+            with tempfile.TemporaryDirectory() as tmp:
+                paths = {}
+                for kind, upload in uploads.items():
+                    paths[kind] = Path(tmp) / Path(upload.filename).name
+                    paths[kind].write_bytes(await upload.read())
+                row = tracker.add_manual(
+                    job, JobText(text, origin="ui", url=url.strip() or None), folder, paths["cv"], paths.get("letter"),
+                    channel=channel, note=note, at=when,
+                )  # fmt: skip
+        except (IngestError, TrackerError, LLMError) as e:
+            return _back("/add", error=str(e))
+        return _back(f"/jobs/{row.id}", msg="Added and marked as applied.")
+
+    @app.get("/files/{path:path}")
+    def files(path: str, download: bool = False):
+        target = (config.root / path).resolve()
+        if not target.is_relative_to(applications) or not target.is_file():
+            raise HTTPException(404, "Not found")
+        disposition = "attachment" if download else "inline"
+        return FileResponse(target, filename=target.name, content_disposition_type=disposition)
+
+    @app.get("/export.csv")
+    def export():
+        out = io.StringIO()
+        tracker.export_csv(out)
+        headers = {"Content-Disposition": f'attachment; filename="shortlist-{dt.date.today().isoformat()}.csv"'}
+        return Response(out.getvalue(), media_type="text/csv", headers=headers)
+
+    return app

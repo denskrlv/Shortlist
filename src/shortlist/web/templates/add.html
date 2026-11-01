@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Add application · Shortlist{% endblock %}
+{% block content %}
+<div class="title-row">
+  <div>
+    <h1>Add an application</h1>
+    <div class="muted">For jobs you applied to without Shortlist. It's recorded as applied, with the PDFs you used.</div>
+  </div>
+</div>
+
+<form class="card" method="post" action="/add" enctype="multipart/form-data">
+  <div class="row">
+    <label>Company <input name="company" placeholder="{{ 'leave empty to read it from the description' if can_parse else 'required' }}"></label>
+    <label>Role <input name="title" placeholder="{{ 'leave empty to read it from the description' if can_parse else 'required' }}"></label>
+    <label>Location <input name="location"></label>
+  </div>
+  {% if can_parse %}<p class="muted small">Without a company and role, the description is parsed with Claude, which takes about 20 seconds.</p>{% endif %}
+  <label>Job description (paste all of it) <textarea name="jd" required style="min-height:14rem"></textarea></label>
+  <label>Posting URL <input type="url" name="url" placeholder="optional"></label>
+  <div class="row">
+    <label>CV you sent (PDF) <input type="file" name="cv" accept="application/pdf,.pdf" required></label>
+    <label>Cover letter (PDF) <input type="file" name="letter" accept="application/pdf,.pdf"></label>
+  </div>
+  <div class="row">
+    <label>Channel <input name="channel" placeholder="company site, LinkedIn, referral…"></label>
+    <label>Applied on <input type="date" name="date" value="{{ today }}"></label>
+  </div>
+  <label>Note <input name="note"></label>
+  <p><button type="submit">Add application</button></p>
+</form>
+{% endblock %}

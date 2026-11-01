@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Shortlist{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <nav>
+      <a class="brand" href="/">Shortlist</a>
+      {% set here = request.url.path %}
+      <a href="/" class="{{ 'active' if here == '/' }}">Dashboard</a>
+      <a href="/jobs" class="{{ 'active' if here.startswith('/jobs') }}">Jobs</a>
+      <a href="/add" class="{{ 'active' if here == '/add' }}">Add application</a>
+      <a href="/export.csv">Export CSV</a>
+    </nav>
+  </header>
+  <main>
+    {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+    {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

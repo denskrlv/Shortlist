@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Jobs · Shortlist{% endblock %}
+{% macro sort_link(key, label, cls="") -%}
+  <th class="{{ cls }}"><a href="?{{ {'status': status, 'verdict': verdict, 'q': q, 'sort': key} | urlencode }}">{{ label }}{{ ' ↓' if sort == key }}</a></th>
+{%- endmacro %}
+{% block content %}
+<div class="title-row">
+  <div>
+    <h1>Jobs</h1>
+    <div class="muted">{{ rows | length }} shown · <strong>{{ total_applied }}</strong> applied in total</div>
+  </div>
+  <a href="/add">+ Add an application made outside Shortlist</a>
+</div>
+
+<form class="filters" method="get" action="/jobs">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search company, role, location" aria-label="Search">
+  <select name="status" aria-label="Status">
+    <option value="">Any status</option>
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }}>{{ s }}</option>{% endfor %}
+  </select>
+  <select name="verdict" aria-label="Verdict">
+    <option value="">Any verdict</option>
+    {% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if v == verdict }}>{{ v }}</option>{% endfor %}
+  </select>
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <button type="submit">Filter</button>
+  {% if q or status or verdict %}<a href="/jobs">Clear</a>{% endif %}
+</form>
+
+<div class="card table-wrap">
+  {% if rows %}
+  <table>
+    <thead>
+      <tr>
+        {{ sort_link('created', 'ID', 'num') }}
+        {{ sort_link('company', 'Company') }}
+        <th>Role</th>
+        {{ sort_link('score', 'Score', 'num') }}
+        <th>Verdict</th>
+        {{ sort_link('status', 'Status') }}
+        {{ sort_link('applied', 'Applied') }}
+        {{ sort_link('updated', 'Idle', 'num') }}
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="num muted">{{ r.job.id }}</td>
+        <td><a href="/jobs/{{ r.job.id }}">{{ r.job.company }}</a></td>
+        <td>{{ r.job.title }}{% if r.job.location %}<div class="muted small">{{ r.job.location }}</div>{% endif %}</td>
+        <td class="num">{% if r.run and r.run.score is not none %}<span class="score {{ score_class(r.run.score) }}">{{ '%.2f' % r.run.score }}</span>{% endif %}</td>
+        <td>{% if r.run %}<span class="pill {{ r.run.verdict }}">{{ r.run.verdict }}</span>{% endif %}</td>
+        <td>
+          {% if r.application %}<span class="pill {{ r.status }}">{{ r.status }}</span>{% else %}<span class="muted">–</span>{% endif %}
+          {% if r.ghosted_suggested %}<div class="warn">ghosted?</div>{% endif %}
+        </td>
+        <td class="muted">{{ r.application.applied_at.strftime('%Y-%m-%d') if r.application and r.application.applied_at else '' }}</td>
+        <td class="num muted">{{ r.days_since_update }}d</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">
+    {% if q or status or verdict %}No jobs match these filters.{% else %}No jobs yet. Run <code>shortlist apply &lt;job&gt;</code> or <a href="/add">add one you applied to</a>.{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

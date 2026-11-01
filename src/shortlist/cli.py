@@ -731,18 +731,22 @@ def track_add(
     cv: Annotated[Path, typer.Option(help="The CV PDF you sent.", exists=True, dir_okay=False)],
     letter: Annotated[Path | None, typer.Option(help="The cover letter PDF you sent.", exists=True, dir_okay=False)] = None,
     channel: Annotated[str, typer.Option(help="Where you applied.")] = "",
+    company: Annotated[str | None, typer.Option(help="Company (with --title, skips parsing the description).")] = None,
+    title: Annotated[str | None, typer.Option(help="Role (with --company, skips parsing the description).")] = None,
     note: NoteOption = "",
     date: DateOption = None,
     cache: CacheOption = True,
 ) -> None:
     """Track a job you applied to outside Shortlist, with the PDFs you used."""
     config = _config()
-    backend = _backend(config, cache=cache)
     try:
         with console.status("Reading the job description…"):
             text = ingest(jd)
-        with console.status(f"Parsing the job description with {config.models.parser}…"):
-            job = parse_job(backend, text.text, model=config.models.parser)
+        if company and title:
+            job = JobSpec.manual(title, company)
+        else:
+            with console.status(f"Parsing the job description with {config.models.parser}…"):
+                job = parse_job(_backend(config, cache=cache), text.text, model=config.models.parser)
     except IngestError as e:
         console.print(f"[red]Couldn't read the job description:[/red] {e}")
         raise typer.Exit(code=2) from e
@@ -773,3 +777,26 @@ def track_export(out: Annotated[Path | None, typer.Option(help="CSV file to writ
     with out.open("w", newline="", encoding="utf-8") as f:
         count = tracker.export_csv(f)
     console.print(f"[green]✓[/green] {count} jobs → {out}")
+
+
+@app.command()
+def ui(
+    port: Annotated[int | None, typer.Option(help="Port (default: tracker.ui_port).")] = None,
+    open_browser: Annotated[bool, typer.Option("--open/--no-open", help="Open it in your browser.")] = True,
+) -> None:
+    """Open the local tracker: dashboard, jobs, sent documents and status changes (localhost only)."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from shortlist.web.app import create_app
+
+    config = _config()
+    port = port or config.tracker.ui_port
+    url = f"http://127.0.0.1:{port}"
+    web = create_app(config, backend=lambda: _backend(config))
+    console.print(f"Shortlist tracker at [bold]{url}[/bold]  [dim](Ctrl+C to stop)[/dim]")
+    if open_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    uvicorn.run(web, host="127.0.0.1", port=port, log_level="warning")
