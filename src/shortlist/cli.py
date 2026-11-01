@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.table import Table
 
 from shortlist import doctor as doctor_checks
@@ -16,19 +19,22 @@ from shortlist.config import Config, ConfigError, load_config
 from shortlist.job.ingest import IngestError, JobText, ingest
 from shortlist.job.parse import JobSpec, parse_job
 from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend, LLMError
-from shortlist.pipeline.apply import run_apply
+from shortlist.pipeline.apply import Iteration, run_apply
 from shortlist.pipeline.context import JobContext
 from shortlist.pipeline.gate import GateInput, GateResult, run_gate
 from shortlist.pipeline.judge import Judgement, judge as run_judge
+from shortlist.pipeline.loop import STOP_EXPLAINED
 from shortlist.pipeline.scoring import CV_WEIGHTS, LETTER_WEIGHTS
 from shortlist.ats.extract import extract_text, page_count
 from shortlist.render.cv import RenderError
+from shortlist.report import RECOMMENDATION_EXPLAINED
 from shortlist.toolbox.check import check_toolbox
 from shortlist.toolbox.claims import build_claims
 from shortlist.toolbox.github import GhClient, GitHubError, RepoSummary, list_repos
 from shortlist.toolbox.github_import import ImportResult, import_repos
 from shortlist.toolbox.loader import Toolbox, load_toolbox
 from shortlist.toolbox.scaffold import init_project
+from shortlist.tracker import STATUSES, Tracker, TrackerError
 
 app = typer.Typer(help="Tailored CVs and cover letters, screened by an independent judge.", no_args_is_help=True)
 console = Console()
@@ -358,29 +364,83 @@ SourceArgument = Annotated[str, typer.Argument(help="Job description: a file (.m
 CacheOption = Annotated[bool, typer.Option(help="Reuse cached LLM replies.")]
 
 
+TrackOption = Annotated[bool, typer.Option(help="Record the run in the tracker (default: tracker.enabled).")]
+
+
+def _tracker(config: Config) -> Tracker:
+    return Tracker.from_config(config)
+
+
 @app.command()
-def gate(source: SourceArgument, path: ToolboxOption = None, cache: CacheOption = True) -> None:
+def gate(source: SourceArgument, path: ToolboxOption = None, cache: CacheOption = True, track: TrackOption = True) -> None:
     """Parse a job description and decide quickly whether it's worth applying (exit 1 = stop)."""
     gated = _run_gate(source, path, cache)
+    if track and gated.config.tracker.enabled:
+        run = _tracker(gated.config).record_gate(gated.job, gated.jd, gated.folder, gated.result)
+        console.print(f"[dim]Tracked as job {run.job_id}.[/dim]")
     console.print(f"[dim]Saved to {_shown(gated.config, gated.folder)}/[/dim]")
     if not gated.result.passed:
         raise typer.Exit(code=1)
+
+
+def _with_overrides(config: Config, **values) -> Config:
+    """Apply CLI overrides like `loop.threshold=7` to a copy of the config."""
+    sections: dict[str, dict] = {}
+    for key, value in values.items():
+        if value is not None:
+            section, name = key.split("__")
+            sections.setdefault(section, {})[name] = value
+    return config.model_copy(update={s: getattr(config, s).model_copy(update=v) for s, v in sections.items()})
+
+
+_RECOMMENDATION_STYLES = {"GO": "bold green", "STRETCH": "bold yellow", "NO-GO": "bold red"}
+
+
+def _print_iteration(it: Iteration, threshold: float) -> None:
+    j = it.judgement
+    style = "green" if j.total >= threshold else "yellow" if j.total >= threshold - 1 else "red"
+    report = it.report
+    details = [f"{report.count('repaired')} repaired, {report.count('dropped')} dropped"]
+    if it.rewrote_for_stuffing:
+        details.append("rewritten for keyword stuffing")
+    if not it.stuffing.ok:
+        details.append(f"stuffing: {it.stuffing.level}")
+    details.append(f"{len(j.fixable)} fixable, {len(j.real_gaps)} real gap(s)")
+    console.print(
+        f"Iteration {it.number}: [{style}]{j.total:.2f}[/{style}] ({j.reply.verdict})  [dim]{'; '.join(details)}[/dim]"
+    )
 
 
 @app.command()
 def apply(
     source: SourceArgument,
     force: Annotated[bool, typer.Option(help="Continue even when the gate says STOP.")] = False,
+    threshold: Annotated[float | None, typer.Option(help="Score to stop at (default: loop.threshold).")] = None,
+    max_iter: Annotated[int | None, typer.Option(help="Most iterations to run (default: loop.max_iterations).")] = None,
+    template: Annotated[str | None, typer.Option(help="RenderCV theme (default: output.cv_theme).")] = None,
+    model_generator: Annotated[str | None, typer.Option(help="Generator model (default: models.generator).")] = None,
+    model_judge: Annotated[str | None, typer.Option(help="Judge model (default: models.judge).")] = None,
     path: ToolboxOption = None,
     cache: CacheOption = True,
+    track: TrackOption = True,
 ) -> None:
-    """Gate a job, then write a tailored CV and cover letter (PDF) from verified claims."""
+    """Gate a job, then write, judge and revise a tailored CV and cover letter until it's good or can't improve."""
     gated = _run_gate(source, path, cache)
+    config = _with_overrides(
+        gated.config,
+        loop__threshold=threshold,
+        loop__max_iterations=max_iter,
+        output__cv_theme=template,
+        models__generator=model_generator,
+        models__judge=model_judge,
+    )
+    tracking = track and config.tracker.enabled
     if not gated.result.passed and not force:
+        if tracking:
+            _tracker(config).record_gate(gated.job, gated.jd, gated.folder, gated.result)
         console.print("[dim]Stopped before writing anything. Use --force to generate anyway.[/dim]")
         raise typer.Exit(code=1)
 
-    config = gated.config
     ctx = JobContext(
         job=gated.job,
         jd_text=gated.jd.text,
@@ -390,7 +450,14 @@ def apply(
     console.print()
     try:
         with console.status("Starting…") as status:
-            out = run_apply(gated.backend, ctx, gated.folder, config, on_step=status.update)
+            out = run_apply(
+                gated.backend,
+                ctx,
+                gated.folder,
+                config,
+                on_step=status.update,
+                on_iteration=lambda it: _print_iteration(it, config.loop.threshold),
+            )
     except LLMError as e:
         console.print(f"[red]LLM error:[/red] {e}")
         raise typer.Exit(code=2) from e
@@ -398,31 +465,45 @@ def apply(
         console.print(f"[red]Render error:[/red] {e}")
         raise typer.Exit(code=2) from e
 
-    report = out.report
-    bullets = sum(len(e.bullets) for e in out.cv.entries)
-    console.print(
-        f"[bold]Verification:[/bold] {report.count('ok')} items backed, {report.count('repaired')} repaired, "
-        f"{report.count('dropped')} dropped."
-    )
+    best = out.best
+    console.print(f"\n[bold]Best: iteration {best.number}[/bold] [dim](stopped: {out.stop}, {STOP_EXPLAINED[out.stop]})[/dim]")
+    report = best.report
     for item in report.items:
         if item.status == "dropped":
             console.print(f"[yellow]  dropped[/yellow] {item.original}  [dim]{'; '.join(item.issues)}[/dim]")
     for warning in report.warnings:
         console.print(f"[yellow]![/yellow] {warning}")
-    trimmed = [t for t in out.trims if not t.startswith("still over")]
+    bullets = sum(len(e.bullets) for e in best.cv.entries)
+    trimmed = [t for t in best.trims if not t.startswith("still over")]
     console.print(
-        f"[bold]CV:[/bold] {out.cv_pdf.pages} page(s), {bullets} bullets, {len(out.plan.projects)} projects"
+        f"[bold]CV:[/bold] {best.cv_pdf.pages} page(s), {bullets} bullets, {len(out.plan.projects)} projects"
         + (f", {len(trimmed)} item(s) trimmed to fit" if trimmed else "")
+        + f".  [bold]Letter:[/bold] {best.letter.words} words."
     )
-    if len(trimmed) != len(out.trims):
+    if len(trimmed) != len(best.trims):
         console.print(f"[red]![/red] The CV is still longer than {config.output.page_limit} page(s).")
-    console.print(f"[bold]Letter:[/bold] {out.letter.words} words, {out.letter_pdf.pages} page(s)")
-    _print_judgement(gated.job, out.judgement, config.loop.threshold)
-    console.print(f"\n[green]✓[/green] {_shown(config, out.final_cv)}")
+    _print_judgement(gated.job, best.judgement, config.loop.threshold)
+
+    style = _RECOMMENDATION_STYLES[out.recommendation]
+    console.print(f"\n[{style}]{out.recommendation}[/{style}]: {RECOMMENDATION_EXPLAINED[out.recommendation]}")
+    console.print(f"[green]✓[/green] {_shown(config, out.final_cv)}")
     console.print(f"[green]✓[/green] {_shown(config, out.final_letter)}")
-    console.print(
-        f"[dim]Every line and the claims behind it: {_shown(config, out.folder / 'iterations' / '01' / 'trace.md')}[/dim]"
-    )
+    console.print(f"[green]✓[/green] {_shown(config, out.report_path)}")
+    if tracking:
+        run = _tracker(config).record_apply(gated.job, gated.jd, gated.folder, gated.result, out, config)
+        console.print(
+            f"[dim]Tracked as job {run.job_id}. After you send it: [bold]shortlist track applied {run.job_id}[/bold][/dim]"
+        )
+
+
+@app.command()
+def report(folder: Annotated[Path, typer.Argument(help="An application folder.", exists=True, file_okay=False)]) -> None:
+    """Show the report of a past `apply` run."""
+    path = folder / "report.md"
+    if not path.exists():
+        console.print(f"[red]No report.md in {folder}[/red] (only `apply` writes one).")
+        raise typer.Exit(code=2)
+    console.print(Markdown(path.read_text(encoding="utf-8")))
 
 
 _MH_MARKS = {"shown": "[green]✓ shown[/green]", "weak": "[yellow]~ weak[/yellow]", "missing": "[red]✗ missing[/red]"}
@@ -506,3 +587,189 @@ def judge_command(
         raise typer.Exit(code=2) from e
     console.print(f"[bold]{job.title}[/bold] at [bold]{job.company}[/bold]  [dim]CV: {pages} page(s), {len(cv_text)} chars[/dim]")
     _print_judgement(job, judgement, config.loop.threshold)
+
+
+# --- tracker ---------------------------------------------------------------------
+
+track_app = typer.Typer(help="Track the jobs you applied to and what happened next.", no_args_is_help=True)
+app.add_typer(track_app, name="track")
+
+JobIdArgument = Annotated[int, typer.Argument(help="Job id (from `shortlist track list`).")]
+NoteOption = Annotated[str, typer.Option(help="A note for the timeline.")]
+DateOption = Annotated[str | None, typer.Option(help="When it happened, YYYY-MM-DD (default: now).")]
+_STATUS_STYLES = {
+    "generated": "cyan", "applied": "blue", "screening": "magenta", "interview": "magenta", "offer": "green",
+    "accepted": "bold green", "rejected": "red", "ghosted": "dim", "withdrawn": "dim", "skipped": "dim",
+}  # fmt: skip
+
+
+def _date(value: str | None) -> dt.datetime | None:
+    if value is None:
+        return None
+    try:
+        return dt.datetime.combine(dt.date.fromisoformat(value), dt.time(12))
+    except ValueError as e:
+        console.print(f"[red]Not a date:[/red] {value} (use YYYY-MM-DD)")
+        raise typer.Exit(code=2) from e
+
+
+def _print_total(tracker: Tracker) -> None:
+    stats = tracker.stats()
+    responded = sum(stats[s] for s in ("screening", "interview", "offer", "accepted"))
+    console.print(
+        f"\n[bold]{stats['total_applied']} applied[/bold] of {stats['jobs']} jobs tracked"
+        + (f"; {responded} in screening or further" if responded else "")
+        + "."
+    )
+
+
+@track_app.command("list")
+def track_list(
+    status: Annotated[str | None, typer.Option(help=f"Only this status: {', '.join(STATUSES)}.")] = None,
+    verdict: Annotated[str | None, typer.Option(help="Only this verdict: GO, STRETCH, NO-GO, GATED or PASSED.")] = None,
+) -> None:
+    """List tracked jobs, newest first, with the total you applied to."""
+    tracker = _tracker(_config())
+    rows = tracker.rows(status=status, verdict=verdict)
+    if rows:
+        table = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+        for column, justify in (("id", "right"), ("company", "left"), ("role", "left"), ("verdict", "left"),
+                                ("score", "right"), ("status", "left"), ("applied", "left"), ("idle", "right")):  # fmt: skip
+            table.add_column(column, justify=justify, overflow="fold")
+        for r in rows:
+            app = r.application
+            style = _STATUS_STYLES.get(r.status, "")
+            status_text = f"[{style}]{r.status}[/{style}]" if style else r.status
+            if r.ghosted_suggested:
+                status_text += " [yellow](ghosted?)[/yellow]"
+            table.add_row(
+                str(r.job.id),
+                r.job.company,
+                r.job.title,
+                r.run.verdict if r.run else "",
+                f"{r.run.score:.2f}" if r.run and r.run.score is not None else "",
+                status_text,
+                f"{app.applied_at:%Y-%m-%d}" if app and app.applied_at else "",
+                f"{r.days_since_update}d",
+            )
+        console.print(table)
+    else:
+        console.print("[dim]No jobs match.[/dim]" if status or verdict else "[dim]No jobs tracked yet. Run `shortlist apply` or `shortlist gate`.[/dim]")
+    _print_total(tracker)
+
+
+@track_app.command("show")
+def track_show(job_id: JobIdArgument) -> None:
+    """Show one job: runs, status timeline and the documents you sent."""
+    config = _config()
+    try:
+        detail = _tracker(config).detail(job_id)
+    except TrackerError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from e
+    job, app = detail.row.job, detail.row.application
+    console.print(f"[bold]{job.title}[/bold] at [bold]{job.company}[/bold]  [dim]{job.location} · job {job.id}[/dim]")
+    if job.source_url:
+        console.print(f"[dim]{job.source_url}[/dim]")
+    console.print(f"Folder: {job.folder}")
+    for run in detail.runs:
+        score = f" {run.score:.2f}" if run.score is not None else ""
+        extra = f", {run.iterations} iteration(s), stopped {run.stop_reason}" if run.kind == "apply" else ""
+        console.print(f"  {run.created_at:%Y-%m-%d %H:%M} {run.kind}: [bold]{run.verdict}[/bold]{score}{extra}")
+        for reason in run.reasons:
+            console.print(f"    [dim]{reason}[/dim]")
+    if app:
+        console.print(f"\nStatus: [bold]{app.status}[/bold]" + (f" via {app.channel}" if app.channel else ""))
+        for event in detail.events:
+            arrow = f"{event.from_status} → " if event.from_status else ""
+            note = f"  [dim]{event.note}[/dim]" if event.note else ""
+            console.print(f"  {event.at:%Y-%m-%d} {arrow}{event.to_status}{note}")
+    for doc in detail.documents:
+        console.print(f"[green]sent[/green] {doc.kind}: {doc.path}  [dim]sha256 {doc.sha256[:12]}…[/dim]")
+
+
+@track_app.command("applied")
+def track_applied(
+    job_id: JobIdArgument,
+    channel: Annotated[str, typer.Option(help="Where you applied: company site, LinkedIn, referral, email…")] = "",
+    note: NoteOption = "",
+    date: DateOption = None,
+) -> None:
+    """Record that you applied, and freeze the CV and letter you sent."""
+    config = _config()
+    try:
+        _, documents = _tracker(config).mark_applied(job_id, channel=channel, note=note, at=_date(date))
+    except TrackerError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from e
+    for doc in documents:
+        console.print(f"[green]✓[/green] frozen {doc.kind}: {doc.path}")
+    console.print(f"Job {job_id} marked as [bold]applied[/bold].")
+    _print_total(_tracker(config))
+
+
+@track_app.command("set")
+def track_set(
+    job_id: JobIdArgument,
+    status: Annotated[str, typer.Argument(help=f"One of: {', '.join(STATUSES)}.")],
+    note: NoteOption = "",
+    date: DateOption = None,
+) -> None:
+    """Move a job to a new status (screening, interview, rejected, …)."""
+    config = _config()
+    try:
+        app_row = _tracker(config).set_status(job_id, status, note=note, at=_date(date))
+    except TrackerError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from e
+    console.print(f"Job {job_id} is now [bold]{app_row.status}[/bold].")
+
+
+@track_app.command("add")
+def track_add(
+    jd: Annotated[str, typer.Option(help="The job description: a file, a URL, or - for stdin.")],
+    cv: Annotated[Path, typer.Option(help="The CV PDF you sent.", exists=True, dir_okay=False)],
+    letter: Annotated[Path | None, typer.Option(help="The cover letter PDF you sent.", exists=True, dir_okay=False)] = None,
+    channel: Annotated[str, typer.Option(help="Where you applied.")] = "",
+    note: NoteOption = "",
+    date: DateOption = None,
+    cache: CacheOption = True,
+) -> None:
+    """Track a job you applied to outside Shortlist, with the PDFs you used."""
+    config = _config()
+    backend = _backend(config, cache=cache)
+    try:
+        with console.status("Reading the job description…"):
+            text = ingest(jd)
+        with console.status(f"Parsing the job description with {config.models.parser}…"):
+            job = parse_job(backend, text.text, model=config.models.parser)
+    except IngestError as e:
+        console.print(f"[red]Couldn't read the job description:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    except LLMError as e:
+        console.print(f"[red]LLM error:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    folder = application_dir(config.applications_path, job.company, job.title, jd_text=text.text)
+    write_jd(folder, text.text, text.origin)
+    write_json(folder / "job.json", job)
+    tracker = _tracker(config)
+    try:
+        row = tracker.add_manual(job, text, folder, cv, letter, channel=channel, note=note, at=_date(date))
+    except TrackerError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from e
+    console.print(f"[green]✓[/green] {job.title} at {job.company} tracked as job {row.id}, status [bold]applied[/bold].")
+    console.print(f"[dim]Saved to {_shown(config, folder)}/[/dim]")
+    _print_total(tracker)
+
+
+@track_app.command("export")
+def track_export(out: Annotated[Path | None, typer.Option(help="CSV file to write (default: stdout).")] = None) -> None:
+    """Export every tracked job as CSV."""
+    tracker = _tracker(_config())
+    if out is None:
+        tracker.export_csv(sys.stdout)
+        return
+    with out.open("w", newline="", encoding="utf-8") as f:
+        count = tracker.export_csv(f)
+    console.print(f"[green]✓[/green] {count} jobs → {out}")

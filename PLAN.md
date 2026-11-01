@@ -274,6 +274,34 @@ output best iteration (not the last)
   - **STRETCH:** within 1.0 of the threshold, no must-have missing, and the remaining gaps are minor.
   - **NO-GO:** PLATEAU or NO_FIXABLE below the threshold. The report lists the `real_gap` items as *"what no rewording can fix"*.
 
+**As built in M6** (`pipeline/loop.py`, `pipeline/apply.py`, `ats/{keywords,stuffing}.py`, `report.py`):
+- **Revise, don't restart.** Selection runs once. From iteration 2, the generator gets its previous (verified, fitted) draft plus the fixes, and revises it. The loop only continues when the latest iteration is the best so far (anything else is a PLATEAU), so this is hill-climbing from the best draft. Both generator prompts say a fix never permits a fact the claims don't state.
+- **Feedback** is the judge's `fixable` weaknesses (their `fix` text), plus "don't write X again" for items the verifier dropped, plus the stuffing detector's fixes. Real gaps and scores never reach the generator; a test checks the prompt.
+- **Stop order:** PASS (total ≥ threshold *and* verdict advance), then NO_FIXABLE, then PLATEAU (gain over the best so far < `plateau_delta`), then MAX_ITERATIONS.
+- **Best iteration:** a passing one first, then the highest total, then the earliest. It is copied to `final/`.
+- **Recommendation:**
+  - GO = passes.
+  - STRETCH = within `loop.stretch_margin` (1.0) of the threshold with no must-have missing.
+  - NO-GO otherwise.
+  The "remaining gaps are minor" part of STRETCH is left to your reading of the report.
+- **Stuffing detector (code):**
+  - It counts the job's terms (keywords, stack, requirement keywords) in the prose: headline, summary and bullets. The skills list is capped separately and isn't counted.
+  - It flags a term used more than `limits.keyword_max_repeats` times, a bullet that reads as a keyword list (≥5 terms making up ≥50% of its words), a gap term on the page, and too many skills.
+  - A failing draft is rewritten once, before rendering; the rewrite is kept unless it's worse.
+  - Whatever remains sets a stuffing level (1 violation = mild … 3+ = heavy). That level raises the judge's stuffing penalty in code. The judge never sees it.
+- **ATS metrics (information only):** PDF text readable and containing the name, job-keyword coverage, title-word match, sections found. Date consistency is skipped because dates are copied from the toolbox by code. Saved with the stuffing report in `iterations/NN/ats.json`.
+- **Output:**
+  - Each iteration folder also holds `fixes.json` (what it was asked to fix) and, after a stuffing rewrite, `redraft.json`.
+  - `result.json` holds the recommendation, stop reason, best iteration and score history.
+  - `report.md` holds the verdict, a per-criterion score history (★ = best), must-haves (gate vs judge), real gaps, open fixable issues, the feedback given per iteration, the verifier's rewordings to eyeball, and the stuffing/ATS checks.
+  - A re-run of the same job in the same folder starts a fresh `iterations/` history; frozen `sent/` copies are never touched.
+- **CLI:** `apply` takes `--threshold`, `--max-iter`, `--template`, `--model-generator`, `--model-judge` and `--no-track`, and prints one line per iteration. `shortlist report <dir>` prints `report.md`.
+- **Live check** (the computer-vision JD against the test toolbox):
+  - The first draft used "PyTorch" 5 times; the detector caught it and the rewrite fixed it.
+  - Iteration 1 scored 5.84. Iteration 2 applied the judge's fixes: the CV went from 5.70 to 6.20, but the judge called the result mild stuffing, so the total was 5.79.
+  - The loop stopped on PLATEAU, output iteration 1, and returned NO-GO with three real gaps (no trained detection/segmentation model, no professional experience, no ROS). That is the honest answer for this profile.
+  - `track applied` froze both PDFs read-only.
+
 ---
 
 ## 9. Output
@@ -326,6 +354,18 @@ output best iteration (not the last)
   - the status timeline with quick-change buttons, and editable notes.
 - **Stack:** FastAPI + Jinja2 templates + HTMX + Pico.css, served from the same Python package. No JS build step, no separate frontend.
 - **Export:** `GET /export.csv` and `shortlist track export` for later analysis.
+
+**As built in M6** (`tracker/{models,db}.py`, `shortlist track …`):
+- **Job identity.** A job is identified by the SHA-256 of its description text, so re-running the same JD on another day adds a `Run` to the same `Job`. `Job.folder` follows the latest run.
+- **What gets recorded.**
+  - `gate` records a run with verdict PASSED or GATED.
+  - `apply` records a run with GO / STRETCH / NO-GO, score, stop reason, history, per-criterion scores, real gaps, the settings used (including CLI overrides) and the final PDF paths. If the job has no application yet, it creates one with status `generated`.
+  - An apply stopped at the gate is recorded as GATED.
+  - Recording is on by default (`tracker.enabled`); `--no-track` skips it.
+- **Applying.** `track applied <id>` copies the application's run PDFs to `<folder>/sent/`, makes them read-only, stores their SHA-256 as `Document` rows and sets `applied_at`. Later `apply` runs update the application's run only while nothing has been sent.
+- **Totals.** `total_applied` counts every application with `applied_at`, whatever its status now. A rejection still counts.
+- **Commands:** `track list [--status] [--verdict]` (with "(ghosted?)" after `tracker.ghosted_after_days` without an update in applied/screening), `track show <id>`, `track set <id> <status>` (`applied` goes through freezing), `track add --jd --cv [--letter]` (parses the JD, freezes your PDFs), and `track export [--out]`.
+- **Storage.** Times are naive local time. Paths are relative to the project root.
 
 **Later use of the data:**
 - Recalibrate the judge threshold against real outcomes (which scores got callbacks).

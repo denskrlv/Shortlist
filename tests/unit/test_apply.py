@@ -17,6 +17,7 @@ from shortlist.pipeline.verify import Item, deterministic_issues, verify_and_rep
 from shortlist.render.letter import render_letter
 from shortlist.toolbox.claims import claim_id
 from shortlist.toolbox.loader import load_toolbox
+from shortlist.tracker import Tracker
 
 FILES = {
     "profile.md": """---
@@ -353,15 +354,19 @@ def test_run_apply_writes_pdfs_and_trace(ctx, tmp_path):
     out = run_apply(FakeBackend(pipeline_responder), ctx, folder, config, today=dt.date(2026, 11, 2), on_step=steps.append)
     assert out.final_cv.name == "Ada_Example_CV_Initech.pdf" and out.final_cv.exists()
     assert out.final_letter.name == "Ada_Example_Cover_Letter_Initech.pdf"
-    assert out.cv_pdf.pages == 1 and "Cut p95 latency" in out.cv_pdf.text and "Acme" in out.cv_pdf.text
-    assert "Secret" not in out.cv_pdf.text  # drafts never reach the page
+    best = out.best
+    assert best.cv_pdf.pages == 1 and "Cut p95 latency" in best.cv_pdf.text and "Acme" in best.cv_pdf.text
+    assert "Secret" not in best.cv_pdf.text  # drafts never reach the page
     iteration = folder / "iterations" / "01"
-    for name in ("draft.json", "verify.json", "cv.json", "letter.json", "cv.pdf", "letter.pdf", "trace.md", "judge.json"):
+    for name in ("draft.json", "verify.json", "cv.json", "letter.json", "cv.pdf", "letter.pdf", "trace.md", "ats.json", "judge.json"):
         assert (iteration / name).exists(), name
     trace = (iteration / "trace.md").read_text()
     assert f"`{LATENCY}` Cut p95 latency" in trace and "## Gaps (not claimed)\n- Kafka" in trace
     assert (folder / "selection.json").exists() and len(steps) == 5
-    assert (iteration / "judge.json").exists() and out.judgement.total == 7.0
+    # 7.0 is below the threshold, but the judge found nothing fixable: one iteration, then stop.
+    assert len(out.iterations) == 1 and out.stop == "NO_FIXABLE" and best.total == 7.0
+    assert out.recommendation == "STRETCH"
+    assert (folder / "result.json").exists() and "**STRETCH**" in out.report_path.read_text()
 
 
 def test_cli_apply_stops_at_the_gate_without_force(tmp_path, monkeypatch):
@@ -381,3 +386,127 @@ def test_cli_apply_stops_at_the_gate_without_force(tmp_path, monkeypatch):
     assert result.exit_code == 1, result.output
     assert "Use --force" in result.output
     assert not list(Path(tmp_path / "applications").glob("*/final"))
+    [row] = Tracker.from_config(Config(root=tmp_path)).rows()
+    assert row.run.verdict == "GATED"  # stopped jobs are tracked too
+
+
+def test_cli_apply_runs_the_loop_and_tracks_it(tmp_path, monkeypatch):
+    for name, text in FILES.items():
+        (tmp_path / "toolbox" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "toolbox" / name).write_text(text)
+    (tmp_path / "jd.md").write_text(JD * 5)
+    judged, _ = scripted([judge_reply(6.8, fixes=("Lead with latency",)), judge_reply(7.2, fixes=("More",))])
+
+    def responder(request):
+        if "extract a structured specification" in request.system:
+            return JOB
+        if "assessments" in str(request.schema):
+            evidence = {"M1": [LATENCY], "M2": [LATENCY], "N1": []}
+            return {
+                "assessments": [
+                    {"requirement_id": r, "status": "covered" if ids else "missing", "claim_ids": ids, "reason": "r"}
+                    for r, ids in evidence.items()
+                ],
+                "summary": "Good match.",
+            }
+        return judged(request)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "_backend", lambda config, cache=True: FakeBackend(responder))
+    result = CliRunner().invoke(cli.app, ["apply", "jd.md", "--max-iter", "2", "--threshold", "8"])
+    assert result.exit_code == 0, result.output
+    assert "Iteration 1: 6.80 (reject)" in result.output and "Iteration 2: 7.20" in result.output
+    assert "Best: iteration 2" in result.output and "MAX_ITERATIONS" in result.output
+    assert "STRETCH" in result.output and "report.md" in result.output
+    assert "shortlist track applied 1" in result.output
+    [row] = Tracker.from_config(Config(root=tmp_path)).rows()
+    assert (row.run.verdict, row.run.score, row.run.history, row.status) == ("STRETCH", 7.2, [6.8, 7.2], "generated")
+    assert row.run.settings["threshold"] == 8.0  # CLI overrides are recorded
+
+
+# --- the loop --------------------------------------------------------------------
+
+
+def judge_reply(score: float, verdict: str = "reject", fixes: tuple[str, ...] = (), gaps: tuple[str, ...] = ()) -> dict:
+    criterion = {"evidence": "e", "score": score}
+    weaknesses = [{"issue": f"Issue: {f}", "kind": "fixable", "fix": f} for f in fixes]
+    weaknesses += [{"issue": g, "kind": "real_gap", "fix": ""} for g in gaps]
+    return {
+        "must_haves": [{"id": "M1", "quote": "Python", "status": "shown"}, {"id": "M2", "quote": "Redis", "status": "shown"}],
+        "cv": {k: criterion for k in ("must_have_coverage", "relevance", "impact", "keywords", "seniority", "clarity", "overall")},
+        "letter": {k: criterion for k in ("specificity", "evidence", "tone", "concision", "no_cliches")},
+        "stuffing_evidence": "", "stuffing": "none", "strengths": ["Latency work"], "weaknesses": weaknesses, "verdict": verdict,
+    }  # fmt: skip
+
+
+def scripted(judge_replies: list[dict], cv_drafts: list[CVContent] | None = None):
+    """The pipeline responder, with the judge (and optionally the CV writer) following a script."""
+    judged, written, cv_prompts = iter(judge_replies), iter(cv_drafts or []), []
+
+    def responder(request):
+        if "senior technical recruiter" in request.system:
+            return next(judged)
+        if "content of a one-page CV" in request.system:
+            cv_prompts.append(request.prompt)
+            draft = next(written, None)
+            if draft is not None:
+                return draft.model_dump()
+        return pipeline_responder(request)
+
+    return responder, cv_prompts
+
+
+def test_loop_revises_until_it_passes(ctx, tmp_path):
+    responder, cv_prompts = scripted(
+        [judge_reply(6.0, fixes=("Lead with the latency result",), gaps=("No Kafka",)), judge_reply(7.8, "advance")]
+    )
+    folder = tmp_path / "app"
+    out = run_apply(FakeBackend(responder), ctx, folder, Config(root=tmp_path), today=dt.date(2026, 11, 2))
+    assert [i.total for i in out.iterations] == [6.0, 7.8]
+    assert out.stop == "PASS" and out.best.number == 2 and out.recommendation == "GO"
+    assert out.final_cv.read_bytes() == (folder / "iterations" / "02" / "cv.pdf").read_bytes()
+
+    first, second = cv_prompts
+    assert "previous draft" not in first
+    assert "Your previous draft" in second and "- Lead with the latency result" in second
+    assert "No Kafka" not in second  # real gaps never reach the generator
+    assert "6.0" not in second and "score" not in second.lower()  # nor do scores
+    assert (folder / "iterations" / "02" / "fixes.json").exists()
+
+    report = out.report_path.read_text()
+    assert "| 01 | 6.00 |" in report and "| 02 ★ | 7.80 |" in report
+    assert "Stopped (PASS)" in report and "Iteration 02:\n- Lead with the latency result" in report
+
+
+def test_loop_outputs_the_best_iteration_on_a_plateau(ctx, tmp_path):
+    responder, _ = scripted([judge_reply(6.5, fixes=("Tighten bullets",), gaps=("No Kafka",)), judge_reply(6.3, fixes=("x",))])
+    folder = tmp_path / "app"
+    out = run_apply(FakeBackend(responder), ctx, folder, Config(root=tmp_path))
+    assert out.stop == "PLATEAU" and out.best.number == 1 and out.recommendation == "STRETCH"
+    assert out.final_cv.read_bytes() == (folder / "iterations" / "01" / "cv.pdf").read_bytes()
+    report = out.report_path.read_text()
+    assert "## What no rewording can fix\n\n- No Kafka" in report
+    assert "## Fixable, but not fixed in time\n\n- Issue: Tighten bullets: Tighten bullets" in report
+
+
+def test_keyword_stuffing_is_rewritten_once_before_judging(ctx, tmp_path):
+    bullet = {"text": "Used a Redis cache.", "sources": [LATENCY]}
+    stuffed = content(entries=[{"slug": "experience/acme", "bullets": [bullet] * 4}])
+    still_stuffed = content(entries=[{"slug": "experience/acme", "bullets": [bullet] * 4}], headline="Redis engineer")
+    responder, cv_prompts = scripted([judge_reply(7.0)], [stuffed, still_stuffed])
+    out = run_apply(FakeBackend(responder), ctx, tmp_path / "app", Config(root=tmp_path))
+    assert len(cv_prompts) == 2 and 'Mention "Redis" at most 3 times' in cv_prompts[1]
+    it = out.best
+    assert it.rewrote_for_stuffing and (it.folder / "redraft.json").exists()
+    assert it.stuffing.over_repeated == {"Redis": 5}  # no better (one violation each): the rewrite is kept
+    # The judge said "none", but the detector's finding still costs points.
+    assert it.judgement.score.penalty == 0.5 and it.total == 6.5
+    assert "raised from none to mild by the deterministic detector" in it.judgement.corrections[0]
+
+
+def test_rerun_starts_a_fresh_history(ctx, tmp_path):
+    folder = tmp_path / "app"
+    stale = folder / "iterations" / "03"
+    stale.mkdir(parents=True)
+    run_apply(FakeBackend(pipeline_responder), ctx, folder, Config(root=tmp_path))
+    assert not stale.exists() and (folder / "iterations" / "01" / "judge.json").exists()

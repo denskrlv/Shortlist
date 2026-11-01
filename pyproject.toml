@@ -13,6 +13,7 @@ dependencies = [
     "python-frontmatter>=1.3.0",
     "httpx>=0.27",
     "trafilatura>=2.0",
+    "sqlmodel>=0.0.48",
 ]
 
 [project.scripts]

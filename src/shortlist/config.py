@@ -36,6 +36,7 @@ class LoopConfig(_Section):
     threshold: float = 7.5
     max_iterations: int = 4
     plateau_delta: float = 0.3
+    stretch_margin: float = 1.0  # STRETCH: within this of the threshold with no must-have missing
 
 
 class GateConfig(_Section):
@@ -64,6 +65,7 @@ class LimitsConfig(_Section):
 
 
 class TrackerConfig(_Section):
+    enabled: bool = True
     db_path: Path = Path("shortlist.db")
     ui_port: int = 8765
     ghosted_after_days: int = 21
@@ -88,6 +90,10 @@ class Config(_Section):
     @property
     def applications_path(self) -> Path:
         return self.resolve(self.output.dir)
+
+    @property
+    def db_path(self) -> Path:
+        return self.resolve(self.tracker.db_path)
 
     @property
     def toolbox_path(self) -> Path:

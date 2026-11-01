@@ -15,6 +15,7 @@ paper = "a4"                # or "us-letter"
 threshold = 7.5             # stop when the judge's score reaches this
 max_iterations = 4
 plateau_delta = 0.3         # stop when an iteration improves less than this
+stretch_margin = 1.0        # STRETCH: this close to the threshold, no must-have missing
 
 [gate]
 max_missing_must_haves = 1
@@ -38,6 +39,7 @@ keyword_max_repeats = 3
 skills_max_items = 18
 
 [tracker]
+enabled = true              # record every gate/apply run in the tracker
 db_path = "shortlist.db"
 ui_port = 8765
 ghosted_after_days = 21

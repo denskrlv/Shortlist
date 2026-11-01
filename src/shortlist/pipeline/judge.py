@@ -20,7 +20,9 @@ from shortlist.config import JudgeConfig
 from shortlist.job.parse import JobSpec
 from shortlist.llm import LLMBackend, structured
 
-from .scoring import Score, combine
+from .scoring import STUFFING_PENALTY, Score, combine
+
+STUFFING_LEVELS = list(STUFFING_PENALTY)
 
 Score10 = pydantic.Field(ge=0, le=10)
 
@@ -114,7 +116,9 @@ def judge_prompt(
     return "\n".join(lines)
 
 
-def _score(reply: JudgeReply, job: JobSpec, *, has_letter: bool, letter_weight: float) -> tuple[Score, list[str]]:
+def _score(
+    reply: JudgeReply, job: JobSpec, *, has_letter: bool, letter_weight: float, detected_stuffing: str = "none"
+) -> tuple[Score, list[str]]:
     corrections = []
     statuses = {m.id: m.status for m in reply.must_haves}
     for req in job.must_haves:
@@ -124,12 +128,16 @@ def _score(reply: JudgeReply, job: JobSpec, *, has_letter: bool, letter_weight: 
     letter = reply.letter if has_letter else None
     if has_letter and reply.letter is None:
         corrections.append("the judge didn't score the cover letter; the total uses the CV only")
+    stuffing = reply.stuffing
+    if STUFFING_LEVELS.index(detected_stuffing) > STUFFING_LEVELS.index(stuffing):
+        corrections.append(f"keyword stuffing raised from {stuffing} to {detected_stuffing} by the deterministic detector")
+        stuffing = detected_stuffing
     score = combine(
         {name: c.score for name, c in reply.cv},
         {name: c.score for name, c in letter} if letter else None,
         letter_weight=letter_weight,
         missing_must_haves=missing,
-        stuffing=reply.stuffing,
+        stuffing=stuffing,
     )
     return score, corrections
 
@@ -143,8 +151,13 @@ def judge(
     *,
     model: str,
     config: JudgeConfig,
+    detected_stuffing: str = "none",
 ) -> Judgement:
-    """Screen once, or `config.samples` times and keep the sample with the median total."""
+    """Screen once, or `config.samples` times and keep the sample with the median total.
+
+    `detected_stuffing` (from the deterministic detector) only raises the penalty in
+    code; the judge itself never sees it.
+    """
     results = []
     for sample in range(1, max(1, config.samples) + 1):
         reply, _ = structured(
@@ -154,7 +167,9 @@ def judge(
             output=JudgeReply,
             model=model,
         )
-        score, corrections = _score(reply, job, has_letter=bool(letter_text), letter_weight=config.letter_weight)
+        score, corrections = _score(
+            reply, job, has_letter=bool(letter_text), letter_weight=config.letter_weight, detected_stuffing=detected_stuffing
+        )
         results.append((score.total, reply, score, corrections))
     totals = [r[0] for r in results]
     median = statistics.median_low(totals)

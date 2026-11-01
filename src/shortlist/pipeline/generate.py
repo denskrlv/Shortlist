@@ -93,40 +93,62 @@ def _evidence_block(ctx: JobContext, plan: SelectionPlan) -> list[str]:
     return lines
 
 
-def cv_prompt(ctx: JobContext, plan: SelectionPlan, fixes: list[str] | None = None) -> str:
+def _revision_block(previous: pydantic.BaseModel | None, fixes: list[str] | None) -> list[str]:
+    lines = []
+    if previous is not None:
+        lines += ["", "Your previous draft (revise it: keep what works, change what the fixes below ask for):", previous.model_dump_json()]
+    if fixes:
+        lines += ["", "Fix these problems from the last review:"] + [f"- {f}" for f in fixes]
+    return lines
+
+
+def cv_prompt(
+    ctx: JobContext, plan: SelectionPlan, fixes: list[str] | None = None, previous: CVContent | None = None
+) -> str:
     profile = ctx.toolbox.profile.data
     lines = _job_block(ctx) + [""]
     if profile.headlines:
         lines.append(f"Headlines the candidate uses: {' | '.join(profile.headlines)}")
     lines += _evidence_block(ctx, plan)
     lines += ["", f"Skills to list (group them; use only these names): {', '.join(plan.skills)}"]
-    if fixes:
-        lines += ["", "Fix these problems from the last review:"] + [f"- {f}" for f in fixes]
+    lines += _revision_block(previous, fixes)
     lines += ["", "Write the CV content."]
     return "\n".join(lines)
 
 
-def letter_prompt(ctx: JobContext, plan: SelectionPlan, fixes: list[str] | None = None) -> str:
+def letter_prompt(
+    ctx: JobContext, plan: SelectionPlan, fixes: list[str] | None = None, previous: LetterContent | None = None
+) -> str:
     lines = _job_block(ctx) + ["", "Job description (for company facts only):", ctx.jd_text[:6000], ""]
     lines += _evidence_block(ctx, plan)
-    if fixes:
-        lines += ["", "Fix these problems from the last review:"] + [f"- {f}" for f in fixes]
+    lines += _revision_block(previous, fixes)
     lines += ["", f"Write the cover letter body, at most {LETTER_MAX_WORDS} words."]
     return "\n".join(lines)
 
 
 def generate(
-    backend: LLMBackend, ctx: JobContext, plan: SelectionPlan, *, model: str, fixes: list[str] | None = None
+    backend: LLMBackend,
+    ctx: JobContext,
+    plan: SelectionPlan,
+    *,
+    model: str,
+    fixes: list[str] | None = None,
+    previous: tuple[CVContent, LetterContent] | None = None,
 ) -> tuple[CVContent, LetterContent]:
-    """Write the CV and the letter in parallel (two independent claude -p calls)."""
+    """Write the CV and the letter in parallel (two independent claude -p calls).
+
+    With `previous`, each call revises its earlier draft (the one that was judged)
+    against `fixes`, instead of starting over.
+    """
+    prev_cv, prev_letter = previous or (None, None)
 
     def cv() -> CVContent:
-        return structured(backend, system=prompts.load("generate_cv"), prompt=cv_prompt(ctx, plan, fixes), output=CVContent, model=model)[0]
+        prompt = cv_prompt(ctx, plan, fixes, prev_cv)
+        return structured(backend, system=prompts.load("generate_cv"), prompt=prompt, output=CVContent, model=model)[0]
 
     def letter() -> LetterContent:
-        return structured(
-            backend, system=prompts.load("generate_letter"), prompt=letter_prompt(ctx, plan, fixes), output=LetterContent, model=model
-        )[0]
+        prompt = letter_prompt(ctx, plan, fixes, prev_letter)
+        return structured(backend, system=prompts.load("generate_letter"), prompt=prompt, output=LetterContent, model=model)[0]
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         cv_future, letter_future = pool.submit(cv), pool.submit(letter)
