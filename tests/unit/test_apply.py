@@ -199,6 +199,8 @@ def test_letter_data(ctx):
         ("Cut latency.", [LATENCY, "x#1"], "experience/acme", ["cites unknown claim IDs x#1"]),
         ("Mentored 2 new hires.", [MENTOR], "experience/acme", []),
         ("Led the GTFS pipeline team.", [GTFS], "projects/tracker", ["'led' isn't backed by the claims or the role"]),
+        ("Built a GTFS pipeline in a 3-person team.", [GTFS], "projects/tracker", []),  # from the role fact
+        ("Built a GTFS pipeline in a 4-person team.", [GTFS], "projects/tracker", ["number(s) 4 not in the cited claims"]),
     ],
 )
 def test_deterministic_issues(ctx, text, sources, slug, expected):

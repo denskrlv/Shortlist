@@ -104,6 +104,8 @@ def deterministic_issues(item: Item, ctx: JobContext) -> list[str]:
         issues.append("cites no valid claim")
 
     allowed = set().union(*(_numbers(c.text) for c in cited)) if cited else set()
+    if item.slug:  # the entry's own facts (role, dates) may be restated, e.g. "a 3-person team"
+        allowed |= set().union(set(), *(_numbers(c.text) for c in ctx.claims_for(item.slug) if c.kind != "highlight"))
     if item.kind in ("paragraph", "headline"):
         allowed |= _numbers(ctx.jd_text)
     if extra := sorted(_numbers(item.text) - allowed):

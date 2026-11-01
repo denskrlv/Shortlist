@@ -226,3 +226,4 @@ __marimo__/
 /shortlist.db
 /shortlist.toml
 /.shortlist-cache/
+/evals/

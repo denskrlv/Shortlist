@@ -487,6 +487,33 @@ Every key can be overridden from the CLI.
   - Web routes through FastAPI's `TestClient`: dashboard, list filters, status change, PDF serving restricted to the applications dir.
   - A short manual click-through in the browser.
 
+**As built in M8** (`evals.py`, `pipeline/run.py`, `shortlist eval`, `make eval`, `tests/unit/test_redteam.py`):
+- **Suite format.** An eval suite is a folder with `expected.yaml` (per case: `gate` pass/stop, `stopped_by` dealbreaker/coverage, allowed `recommendation`s, `min_score`/`max_score`, `max_iterations`, `real_gaps`, `unsupported_claims`) and the job description files.
+  - The suite lives in `evals/` (gitignored), because its expectations are about your toolbox. That's also why it isn't under `tests/evals/`.
+- **What a case does.** It runs exactly what `apply` runs (no `--force`), records the run in the tracker, and re-checks the output iteration deterministically, so nothing unsupported is on the page.
+- **Output.** Results go to `evals/results/<timestamp>/{summary.md, results.json}`. The summary points at each `trace.md` for the manual review. The exit code is 1 if any expectation is missed.
+- **Fabrication red-team (live).** 10 mutated bullets run against the real verifier: invented metric, inflated number, "led" on a team project, unknown employer, unlisted technology, scope inflation, invented outcome, role upgrade, "managed" for "mentored", vague scale.
+  - All 10 are flagged. The deterministic rules catch 5, the LLM verifier 9.
+  - Two honest rewordings pass.
+  - The red-team surfaced one false positive: "as part of a 3-person team" was rejected because the 3 comes from the role fact, not the cited highlight. Bullets may now restate numbers from their own entry's facts (role, dates).
+- **Live run (2026-11-01).** Five real postings from public job boards, judged against the scratch test persona. That persona was made from the GitHub drafts: projects only, no education or experience files.
+
+  | case | outcome | expected |
+  |---|---|---|
+  | IMC Deep Learning Research Intern, Amsterdam | gate pass, NO-GO 6.00 (capped: "current university student" missing) | GO ✗ |
+  | Cohere ML Intern, remote | gate stop: enrollment and distributed training missing | GO ✗ |
+  | IMC Machine Learning Engineer | gate pass, NO-GO 4.29 with real gaps (no 3+ years, no distributed/GPU/production depth) | STRETCH or NO-GO ✓ |
+  | Synthesia Principal ML Platform Engineer | gate stop on coverage (3 must-haves missing) | gate stop ✓ |
+  | Anthropic Research Engineer, London, 5 days in office | deterministic dealbreaker, no LLM call | dealbreaker ✓ |
+
+  The two "strong" misses are honest. The persona has no education file, so "currently a student" can't be shown, and the tool refuses to claim it. The real acceptance run for M8 needs your own reviewed toolbox and your own five picks: `make eval`.
+  - Zero unsupported items reached any page.
+  - The manual review of the IMC intern trace found every line backed. One keyword ("generative AI") was worked into a bullet a little forcibly, but it wasn't false.
+- **Parser fixes found by the evals.**
+  - Soft skills ("strong communication", "explains complex ideas", "creative problem-solver") were listed as must-haves and inflated the misses. They now go to `tone`.
+  - "Depth in one or more of: A, B, C, D" had been split into four must-haves. Alternatives now stay one requirement.
+  - With both fixes, IMC's intern posting went from 7 must-haves (3 missing) to 4 (1 missing), and the ML engineer posting went from 10 to 5.
+
 ## 15. Risks and mitigations
 
 | Risk | Mitigation |

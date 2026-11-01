@@ -21,7 +21,8 @@ from shortlist.job.parse import JobSpec, parse_job
 from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend, LLMError
 from shortlist.pipeline.apply import Iteration, run_apply
 from shortlist.pipeline.context import JobContext
-from shortlist.pipeline.gate import GateInput, GateResult, run_gate
+from shortlist.pipeline.gate import GateResult
+from shortlist.pipeline.run import gate_job
 from shortlist.pipeline.judge import Judgement, judge as run_judge
 from shortlist.pipeline.loop import STOP_EXPLAINED
 from shortlist.pipeline.scoring import CV_WEIGHTS, LETTER_WEIGHTS
@@ -331,33 +332,19 @@ def _run_gate(source: str, path: Path | None, cache: bool) -> _Gated:
     """Ingest, parse and gate; prints the result and saves jd.md, job.json and gate.json."""
     config = _config()
     toolbox = _usable_toolbox(path)
-    claims = build_claims(toolbox)
     backend = _backend(config, cache=cache)
     try:
-        with console.status("Reading the job description…"):
+        with console.status("Reading the job description…") as status:
             jd = ingest(source)
-        with console.status(f"Parsing the job description with {config.models.parser}…"):
-            job = parse_job(backend, jd.text, model=config.models.parser)
-        folder = application_dir(config.applications_path, job.company, job.title, jd_text=jd.text)
-        write_jd(folder, jd.text, jd.origin)
-        write_json(folder / "job.json", job)
-        with console.status(f"Checking fit against {len(claims)} claims with {config.models.gate}…"):
-            preferences = toolbox.preferences.data if toolbox.preferences else None
-            result = run_gate(
-                backend,
-                GateInput(job=job, jd_text=jd.text, claims=claims, preferences=preferences),
-                config=config.gate,
-                model=config.models.gate,
-            )
+            gated = gate_job(backend, config, toolbox, jd, on_step=status.update)
     except IngestError as e:
         console.print(f"[red]Couldn't read the job description:[/red] {e}")
         raise typer.Exit(code=2) from e
     except LLMError as e:
         console.print(f"[red]LLM error:[/red] {e}")
         raise typer.Exit(code=2) from e
-    write_json(folder / "gate.json", result)
-    _print_gate(job, result)
-    return _Gated(config, toolbox, backend, jd, job, folder, result)
+    _print_gate(gated.job, gated.result)
+    return _Gated(config, toolbox, backend, jd, gated.job, gated.folder, gated.result)
 
 
 SourceArgument = Annotated[str, typer.Argument(help="Job description: a file (.md, .txt, .pdf), a URL, or - for stdin.")]
@@ -800,3 +787,54 @@ def ui(
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     uvicorn.run(web, host="127.0.0.1", port=port, log_level="warning")
+
+
+@app.command("eval")
+def eval_command(
+    suite: Annotated[Path, typer.Argument(help="Suite folder with expected.yaml and the job descriptions.", file_okay=False)] = Path("evals"),
+    only: Annotated[list[str] | None, typer.Option(help="Run only these case ids (repeatable).")] = None,
+    path: ToolboxOption = None,
+    cache: CacheOption = True,
+    track: TrackOption = True,
+) -> None:
+    """Run every case of an eval suite through gate → apply and check the expected outcomes (exit 1 if any miss)."""
+    from shortlist.evals import CaseResult, load_suite, run_case, write_results
+
+    config = _config()
+    try:
+        cases = load_suite(suite).cases
+    except (FileNotFoundError, ValueError) as e:
+        console.print(f"[red]Can't load the suite:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    if only:
+        unknown = set(only) - {c.id for c in cases}
+        if unknown:
+            console.print(f"[red]Unknown case id(s):[/red] {', '.join(sorted(unknown))}")
+            raise typer.Exit(code=2)
+        cases = [c for c in cases if c.id in only]
+    toolbox = _usable_toolbox(path)
+    backend = _backend(config, cache=cache)
+    tracker = _tracker(config) if track and config.tracker.enabled else None
+    started = dt.datetime.now()
+    results = []
+    for case in cases:
+        try:
+            with console.status(f"{case.id}: starting…") as status:
+                result = run_case(backend, config, toolbox, case, suite, tracker=tracker, on_step=status.update)
+        except (IngestError, LLMError, RenderError) as e:
+            result = CaseResult(case, error=str(e))
+        results.append(result)
+        mark = "[green]✓[/green]" if result.ok else "[red]✗[/red]"
+        console.print(f"{mark} [bold]{case.id}[/bold]")
+        if result.error:
+            console.print(f"    [red]error:[/red] {result.error}")
+        for check in result.checks:
+            style = "dim" if check.ok else "red"
+            console.print(f"    [{style}]{'✓' if check.ok else '✗'} {check.name}: {check.detail}[/{style}]")
+    folder = write_results(results, config, suite, started=started)
+    passed = sum(r.ok for r in results)
+    style = "green" if passed == len(results) else "red"
+    console.print(f"\n[{style}]{passed} of {len(results)} cases met every expectation.[/{style}]")
+    console.print(f"[dim]Summary: {_shown(config, folder / 'summary.md')}[/dim]")
+    if passed != len(results):
+        raise typer.Exit(code=1)
