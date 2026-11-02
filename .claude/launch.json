@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "shortlist-ui",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "shortlist", "ui", "--no-open", "--port", "8766"],
+      "port": 8766,
+      "url": "http://127.0.0.1:8766"
+    }
+  ]
+}
