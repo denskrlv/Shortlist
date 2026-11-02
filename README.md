@@ -36,6 +36,12 @@ uv run shortlist toolbox check
 
 `import-github` drafts project files from your repos. Review them before flipping them to `reviewed`. `check` lists drafts, missing metrics and broken references.
 
+To draft the whole toolbox from your CV, GitHub repos or notes in one go, paste [docs/toolbox-prompt.md](docs/toolbox-prompt.md) into Claude, add your sources at the end, and save each file it returns under `toolbox/`. Every file comes back as `status: draft`, with `TODO verify` markers and a list of questions for you.
+
+```bash
+pbcopy < docs/toolbox-prompt.md
+```
+
 `toolbox/`, `applications/`, `evals/`, `shortlist.toml` and `shortlist.db` are gitignored.
 
 ## Use it
