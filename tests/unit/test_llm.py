@@ -70,6 +70,13 @@ def test_command_isolates_the_call():
     for flag in ("--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
         assert flag in cmd
     assert "P" not in cmd  # the prompt goes over stdin
+    assert "--effort" not in cmd  # unset: Claude Code's default
+
+
+def test_command_passes_effort_when_set():
+    request = LLMRequest(system="SYS", prompt="P", schema={}, model="opus", effort="medium")
+    cmd = ClaudeCLIBackend().command(request)
+    assert cmd[cmd.index("--effort") + 1] == "medium"
 
 
 def test_complete_runs_in_empty_temp_dir_with_prompt_on_stdin(monkeypatch):
@@ -141,3 +148,4 @@ def test_cache_key_depends_on_model_and_prompt(tmp_path):
     other_model = LLMRequest(system="s", prompt="p", schema={}, model="opus")
     other_prompt = LLMRequest(system="s", prompt="q", schema={}, model="sonnet")
     assert len({cached.path_for(r) for r in (base, other_model, other_prompt)}) == 3
+    assert cached.path_for(LLMRequest(system="s", prompt="p", schema={}, model="sonnet", effort="low")) != cached.path_for(base)

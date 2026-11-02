@@ -189,6 +189,16 @@ def test_keyword_dealbreaker_matches_whole_words():
     assert check_dealbreakers(job(), JD, prefs(dealbreakers={"keywords": ["afk"]})) == []
 
 
+def test_keyword_dealbreaker_allows_words_in_between():
+    jd = "Candidates must be eligible for a security personal clearance from an EU Member State."
+    [finding] = check_dealbreakers(job(), jd, prefs(dealbreakers={"keywords": ["security clearance"]}))
+    assert finding.stop and "('security personal clearance')" in finding.message
+    assert check_dealbreakers(job(), "Security\nclearance required.", prefs(dealbreakers={"keywords": ["security clearance"]}))
+    far = "Security matters to us. We value a clear desk and clearance of tickets."
+    assert check_dealbreakers(job(), far, prefs(dealbreakers={"keywords": ["security clearance"]})) == []
+    assert check_dealbreakers(job(), "clearance for security", prefs(dealbreakers={"keywords": ["security clearance"]})) == []
+
+
 def test_onsite_and_location_rules():
     onsite = job(remote="onsite")
     assert ("onsite", True) in rules(check_dealbreakers(onsite, JD, prefs(dealbreakers={"reject_onsite_only": True})))

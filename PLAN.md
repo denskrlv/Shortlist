@@ -182,7 +182,7 @@ As built in M2 (`toolbox/github.py` + `toolbox/github_import.py`, prompt in `pro
    As built in M3 (`job/ingest.py`, `job/parse.py`, `pipeline/gate.py`, prompts `parse_job.md` and `gate.md`):
    - **Requirements are things a CV can show.** Attitudes go to `tone`. Location, travel and visa conditions go to a separate `logistics` list, so they don't count as coverage misses.
    - **Hard stops:**
-     - a dealbreaker keyword (whole-word match);
+     - a dealbreaker keyword (whole words, in order, with up to two other words between them: "security clearance" also catches "security personal clearance");
      - onsite when you reject onsite-only roles or want remote;
      - an onsite job outside `preferences.locations`;
      - an excluded location;
@@ -263,6 +263,7 @@ for i in 1..max_iterations (default 4):
     j      = judge(jd_text, extract_text(pdf), letter) # fresh process, no history
     s      = score(j); history.append(s); best = max(best, s)
     if s >= threshold (default 7.5) and j.verdict == advance:   stop PASS
+    if s < threshold - hopeless_margin (2.0):                 stop HOPELESS
     if no fixable weaknesses remain:                          stop NO_FIXABLE
     if i >= 2 and s - prev_best < plateau_delta (0.3):        stop PLATEAU
     feedback = [w for w in j.weaknesses if w.fixable_by_rewording]   # real gaps go to the report, not the generator
@@ -277,7 +278,7 @@ output best iteration (not the last)
 **As built in M6** (`pipeline/loop.py`, `pipeline/apply.py`, `ats/{keywords,stuffing}.py`, `report.py`):
 - **Revise, don't restart.** Selection runs once. From iteration 2, the generator gets its previous (verified, fitted) draft plus the fixes, and revises it. The loop only continues when the latest iteration is the best so far (anything else is a PLATEAU), so this is hill-climbing from the best draft. Both generator prompts say a fix never permits a fact the claims don't state.
 - **Feedback** is the judge's `fixable` weaknesses (their `fix` text), plus "don't write X again" for items the verifier dropped, plus the stuffing detector's fixes. Real gaps and scores never reach the generator; a test checks the prompt.
-- **Stop order:** PASS (total ≥ threshold *and* verdict advance), then NO_FIXABLE, then PLATEAU (gain over the best so far < `plateau_delta`), then MAX_ITERATIONS.
+- **Stop order:** PASS (total ≥ threshold *and* verdict advance), then HOPELESS (more than `hopeless_margin` below the threshold: in the first eight real runs, a rewrite never gained more than about half a point, so a gap this size is a real-gap problem), then NO_FIXABLE, then PLATEAU (gain over the best so far < `plateau_delta`), then MAX_ITERATIONS.
 - **Best iteration:** a passing one first, then the highest total, then the earliest. It is copied to `final/`.
 - **Recommendation:**
   - GO = passes.
@@ -440,10 +441,10 @@ shortlist track export [--out jobs.csv]
 ```toml
 [toolbox]  path = "toolbox"
 [output]   language = "en"; cv_theme = "engineeringresumes"; letter_template = "default"; page_limit = 1
-[loop]     threshold = 7.5; max_iterations = 4; plateau_delta = 0.3
+[loop]     threshold = 7.5; max_iterations = 4; plateau_delta = 0.3; hopeless_margin = 2.0
 [gate]     max_missing_must_haves = 1; min_coverage = 0.75
 [judge]    letter_weight = 0.15; samples = 1          # samples>1 → median (later)
-[models]   parser = "sonnet"; gate = "sonnet"; selector = "sonnet"; generator = "opus"; verifier = "sonnet"; judge = "sonnet"
+[models]   parser = "sonnet"; gate = "sonnet"; selector = "sonnet"; generator = "opus"; generator_effort = "medium"; verifier = "sonnet"; judge = "sonnet"
 [limits]   keyword_max_repeats = 3; skills_max_items = 18
 [tracker]  db_path = "shortlist.db"; ui_port = 8765; ghosted_after_days = 21
 ```

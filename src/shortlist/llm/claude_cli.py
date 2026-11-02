@@ -25,6 +25,7 @@ class ClaudeCLIBackend:
         self.timeout_s = timeout_s
 
     def command(self, request: LLMRequest) -> list[str]:
+        effort = ["--effort", request.effort] if request.effort else []
         return [
             self.executable,
             "-p",
@@ -37,6 +38,7 @@ class ClaudeCLIBackend:
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--no-session-persistence",
+            *effort,
         ]  # fmt: skip
 
     def complete(self, request: LLMRequest) -> LLMResponse:

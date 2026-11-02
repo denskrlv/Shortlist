@@ -16,6 +16,7 @@ threshold = 7.5             # stop when the judge's score reaches this
 max_iterations = 4
 plateau_delta = 0.3         # stop when an iteration improves less than this
 stretch_margin = 1.0        # STRETCH: this close to the threshold, no must-have missing
+hopeless_margin = 2.0       # stop rewriting when the score is this far below the threshold
 
 [gate]
 max_missing_must_haves = 1
@@ -30,6 +31,7 @@ parser = "sonnet"
 gate = "sonnet"
 selector = "sonnet"
 generator = "opus"
+generator_effort = "medium"  # low | medium | high | xhigh | max, or "" for Claude Code's default
 verifier = "sonnet"
 judge = "sonnet"
 importer = "sonnet"          # toolbox import-github

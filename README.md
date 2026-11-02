@@ -85,10 +85,10 @@ For jobs you applied to elsewhere, use `track add --jd jd.md --cv cv.pdf`, or "+
 
 Every key in `shortlist.toml` is optional. The bundled template lists them all:
 
-- the score threshold, maximum iterations and plateau delta;
+- the score threshold, maximum iterations, plateau delta, and how far below the threshold a draft can score before rewriting stops (`hopeless_margin`);
 - the gate limits;
 - the judge's letter weight and number of samples;
-- the model for each role;
+- the model for each role, and the generator's thinking effort (`generator_effort`, medium by default; it's most of the usage);
 - the CV theme, paper size and page limit;
 - keyword and skills limits;
 - the tracker's database path, port and ghosted-after days.

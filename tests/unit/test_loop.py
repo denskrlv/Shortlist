@@ -65,6 +65,8 @@ def judgement(total: float, verdict: str = "reject", *, fixable: int = 1, real: 
         ([judgement(7.6, "reject")], None),  # the score alone isn't enough
         ([judgement(7.4, "advance")], None),
         ([judgement(6.0, fixable=0, real=2)], "NO_FIXABLE"),
+        ([judgement(5.4)], "HOPELESS"),  # more than 2 below 7.5: not worth another rewrite
+        ([judgement(5.5)], None),
         ([judgement(6.0), judgement(6.2)], "PLATEAU"),
         ([judgement(6.0), judgement(5.5)], "PLATEAU"),
         ([judgement(6.0), judgement(6.5)], None),
@@ -77,7 +79,7 @@ def test_stop_reason(history, expected):
 
 
 def test_max_iterations_one_stops_after_the_first():
-    assert stop_reason([judgement(5.0)], CONFIG.model_copy(update={"max_iterations": 1})) == "MAX_ITERATIONS"
+    assert stop_reason([judgement(6.0)], CONFIG.model_copy(update={"max_iterations": 1})) == "MAX_ITERATIONS"
 
 
 def test_best_iteration_is_not_the_last():

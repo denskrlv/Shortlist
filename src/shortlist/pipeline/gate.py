@@ -41,6 +41,17 @@ def _matches_any(location: str, places: list[str]) -> str | None:
     return next((p for p in places if p.strip() and p.strip().lower() in text), None)
 
 
+def _keyword_pattern(keyword: str) -> re.Pattern[str]:
+    """The keyword's words in order, with up to two other words between them.
+
+    "security clearance" also matches "security personal clearance"; a single
+    word still has to stand alone ("go" doesn't match "Google").
+    """
+    words = [re.escape(w) for w in keyword.split()]
+    gap = r"\W+(?:\w+\W+){0,2}?"
+    return re.compile(rf"(?<!\w){gap.join(words)}(?!\w)", re.IGNORECASE)
+
+
 def _annual(amount: float, period: str) -> float:
     return {"month": amount * 12, "hour": amount * _HOURS_PER_YEAR}.get(period, amount)
 
@@ -52,8 +63,12 @@ def check_dealbreakers(job: JobSpec, jd_text: str, preferences: Preferences | No
     breakers = preferences.dealbreakers
 
     for keyword in breakers.keywords:
-        if re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", jd_text, re.IGNORECASE):
-            findings.append(Finding(rule="keyword", message=f"mentions dealbreaker keyword {keyword!r}", stop=True))
+        if not keyword.strip():
+            continue
+        if found := _keyword_pattern(keyword).search(jd_text):
+            seen = " ".join(found.group().split())
+            quoted = f" ({seen!r})" if seen.lower() != keyword.strip().lower() else ""
+            findings.append(Finding(rule="keyword", message=f"mentions dealbreaker keyword {keyword!r}{quoted}", stop=True))
 
     if job.remote == "onsite" and (breakers.reject_onsite_only or preferences.remote == "remote"):
         findings.append(Finding(rule="onsite", message="onsite only, and you don't accept onsite-only roles", stop=True))

@@ -2,7 +2,7 @@
 
 Each iteration: generate (revising the previous draft against fixes) → verify →
 stuffing check (one rewrite if it fails) → render → fit → judge. The loop stops on
-PASS, NO_FIXABLE, PLATEAU or the iteration limit, and the best iteration (not the
+PASS, HOPELESS, NO_FIXABLE, PLATEAU or the iteration limit, and the best iteration (not the
 last) is copied to `final/`.
 """
 
@@ -91,11 +91,14 @@ def run_iteration(
 
     def draft(fixes: list[str], name: str) -> tuple[CVContent, LetterContent, VerifyReport, StuffingReport]:
         cv, letter = generate(
-            backend, ctx, plan, model=models.generator, fixes=fixes, previous=(previous.cv, previous.letter) if previous else None
-        )
+            backend, ctx, plan, model=models.generator, effort=models.generator_effort, fixes=fixes,
+            previous=(previous.cv, previous.letter) if previous else None,
+        )  # fmt: skip
         write_json(folder / name, {"cv": cv.model_dump(), "letter": letter.model_dump()})
         on_step(f"{prefix}Fact-checking every bullet and paragraph with {models.verifier}…")
-        cv, letter, report = verify_and_repair(backend, ctx, cv, letter, verifier_model=models.verifier, repair_model=models.generator)
+        cv, letter, report = verify_and_repair(
+            backend, ctx, cv, letter, verifier_model=models.verifier, repair_model=models.generator, repair_effort=models.generator_effort
+        )
         stuffing = detect(cv, ctx.job, gaps=plan.gaps, max_repeats=limits.keyword_max_repeats, skills_max=limits.skills_max_items)
         return cv, letter, report, stuffing
 

@@ -14,11 +14,12 @@ from shortlist.config import LoopConfig
 from .judge import Judgement
 from .verify import VerifyReport
 
-StopReason = Literal["PASS", "NO_FIXABLE", "PLATEAU", "MAX_ITERATIONS"]
+StopReason = Literal["PASS", "HOPELESS", "NO_FIXABLE", "PLATEAU", "MAX_ITERATIONS"]
 Recommendation = Literal["GO", "STRETCH", "NO-GO"]
 
 STOP_EXPLAINED: dict[StopReason, str] = {
     "PASS": "the score reached the threshold and the judge would advance it",
+    "HOPELESS": "the score is too far below the threshold for rewording to close the gap",
     "NO_FIXABLE": "the judge found nothing left that rewording could fix",
     "PLATEAU": "the last rewrite didn't improve the best score enough",
     "MAX_ITERATIONS": "the iteration limit was reached",
@@ -34,6 +35,8 @@ def stop_reason(judgements: list[Judgement], config: LoopConfig) -> StopReason |
     current = judgements[-1]
     if passes(current, config):
         return "PASS"
+    if current.total < config.threshold - config.hopeless_margin:
+        return "HOPELESS"  # revisions add about half a point at best; past runs never closed a gap this size
     if not current.fixable:
         return "NO_FIXABLE"
     if len(judgements) >= 2 and current.total - max(j.total for j in judgements[:-1]) < config.plateau_delta:

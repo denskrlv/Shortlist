@@ -37,6 +37,7 @@ class LoopConfig(_Section):
     max_iterations: int = 4
     plateau_delta: float = 0.3
     stretch_margin: float = 1.0  # STRETCH: within this of the threshold with no must-have missing
+    hopeless_margin: float = 2.0  # stop rewriting when the score is more than this below the threshold
 
 
 class GateConfig(_Section):
@@ -54,6 +55,8 @@ class ModelsConfig(_Section):
     gate: str = "sonnet"
     selector: str = "sonnet"
     generator: str = "opus"
+    # Thinking effort for the generator's calls (writing and repairs); "" keeps Claude Code's default.
+    generator_effort: Literal["", "low", "medium", "high", "xhigh", "max"] = "medium"
     verifier: str = "sonnet"
     judge: str = "sonnet"
     importer: str = "sonnet"  # drafts toolbox files in `toolbox import-github`

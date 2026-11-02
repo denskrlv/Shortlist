@@ -491,6 +491,17 @@ def test_loop_outputs_the_best_iteration_on_a_plateau(ctx, tmp_path):
     assert "## Fixable, but not fixed in time\n\n- Issue: Tighten bullets: Tighten bullets" in report
 
 
+def test_loop_stops_after_one_draft_when_the_score_is_hopeless(ctx, tmp_path):
+    responder, cv_prompts = scripted([judge_reply(5.0, fixes=("Tighten bullets",), gaps=("No Kafka",))])
+    backend = FakeBackend(responder)
+    out = run_apply(backend, ctx, tmp_path / "app", Config(root=tmp_path))
+    assert out.stop == "HOPELESS" and len(out.iterations) == 1 and out.recommendation == "NO-GO" and len(cv_prompts) == 1
+    assert "Stopped (HOPELESS)" in out.report_path.read_text()
+    writing = [r for r in backend.calls if r.model == "opus"]
+    assert writing and all(r.effort == "medium" for r in writing)  # the generator's default effort
+    assert all(r.effort == "" for r in backend.calls if r.model != "opus")
+
+
 def test_keyword_stuffing_is_rewritten_once_before_judging(ctx, tmp_path):
     bullet = {"text": "Used a Redis cache.", "sources": [LATENCY]}
     stuffed = content(entries=[{"slug": "experience/acme", "bullets": [bullet] * 4}])

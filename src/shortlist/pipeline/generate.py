@@ -132,6 +132,7 @@ def generate(
     plan: SelectionPlan,
     *,
     model: str,
+    effort: str = "",
     fixes: list[str] | None = None,
     previous: tuple[CVContent, LetterContent] | None = None,
 ) -> tuple[CVContent, LetterContent]:
@@ -144,11 +145,11 @@ def generate(
 
     def cv() -> CVContent:
         prompt = cv_prompt(ctx, plan, fixes, prev_cv)
-        return structured(backend, system=prompts.load("generate_cv"), prompt=prompt, output=CVContent, model=model)[0]
+        return structured(backend, system=prompts.load("generate_cv"), prompt=prompt, output=CVContent, model=model, effort=effort)[0]
 
     def letter() -> LetterContent:
         prompt = letter_prompt(ctx, plan, fixes, prev_letter)
-        return structured(backend, system=prompts.load("generate_letter"), prompt=prompt, output=LetterContent, model=model)[0]
+        return structured(backend, system=prompts.load("generate_letter"), prompt=prompt, output=LetterContent, model=model, effort=effort)[0]
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         cv_future, letter_future = pool.submit(cv), pool.submit(letter)

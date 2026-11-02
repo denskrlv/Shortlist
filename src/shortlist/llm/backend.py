@@ -27,14 +27,14 @@ class LLMRequest:
     prompt: str
     schema: dict[str, Any]
     model: str
+    effort: str = ""  # "" leaves it to the backend
 
     def cache_key(self) -> str:
         """Stable identity of the request, used by the response cache."""
-        return json.dumps(
-            {"system": self.system, "prompt": self.prompt, "schema": self.schema, "model": self.model},
-            sort_keys=True,
-            ensure_ascii=False,
-        )
+        key = {"system": self.system, "prompt": self.prompt, "schema": self.schema, "model": self.model}
+        if self.effort:
+            key["effort"] = self.effort  # only when set, so earlier cache entries stay valid
+        return json.dumps(key, sort_keys=True, ensure_ascii=False)
 
 
 @dataclass
@@ -63,6 +63,7 @@ def structured(
     prompt: str,
     output: type[T],
     model: str,
+    effort: str = "",
     retries: int = 2,
 ) -> tuple[T, LLMResponse]:
     """Run one request and validate the reply against `output`.
@@ -74,7 +75,7 @@ def structured(
     attempt_prompt = prompt
     last_error: Exception | None = None
     for _ in range(retries + 1):
-        response = backend.complete(LLMRequest(system=system, prompt=attempt_prompt, schema=schema, model=model))
+        response = backend.complete(LLMRequest(system=system, prompt=attempt_prompt, schema=schema, model=model, effort=effort))
         try:
             return output.model_validate(response.data), response
         except pydantic.ValidationError as e:

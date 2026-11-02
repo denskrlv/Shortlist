@@ -198,8 +198,9 @@ def _repair_prompt(items: list[Item], ctx: JobContext) -> str:
     return "\n".join(lines)
 
 
-def repair(backend: LLMBackend, items: list[Item], ctx: JobContext, *, model: str) -> dict[str, Repaired]:
-    reply, _ = structured(backend, system=prompts.load("repair"), prompt=_repair_prompt(items, ctx), output=RepairReply, model=model)
+def repair(backend: LLMBackend, items: list[Item], ctx: JobContext, *, model: str, effort: str = "") -> dict[str, Repaired]:
+    prompt = _repair_prompt(items, ctx)
+    reply, _ = structured(backend, system=prompts.load("repair"), prompt=prompt, output=RepairReply, model=model, effort=effort)
     return {r.id: r for r in reply.items}
 
 
@@ -214,6 +215,7 @@ def verify_and_repair(
     *,
     verifier_model: str,
     repair_model: str,
+    repair_effort: str = "",
 ) -> tuple[CVContent, LetterContent, VerifyReport]:
     vocabulary = ctx.skill_vocabulary()
     skills, removed = [], []
@@ -233,7 +235,7 @@ def verify_and_repair(
     }
 
     if failing:
-        fixes = repair(backend, failing, ctx, model=repair_model)
+        fixes = repair(backend, failing, ctx, model=repair_model, effort=repair_effort)
         retry = []
         for item in failing:
             fix = fixes.get(item.id)
