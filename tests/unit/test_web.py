@@ -79,6 +79,20 @@ def test_status_buttons_and_details(client):
     assert "Saved." in page.text and 'value="Sam"' in page.text and "Nice team</textarea>" in page.text
 
 
+def test_delete_job(client, tracker, tmp_path):
+    folder = tmp_path / "applications" / "a"
+    client.post("/jobs/1/status", data={"status": "applied"})
+    assert "Delete job 1" in client.get("/jobs/1").text and "frozen sent/ copies" in client.get("/jobs/1").text
+    page = client.post("/jobs/1/delete")
+    assert "Deleted job 1; its files are still in applications/." in page.text and folder.exists()
+    assert "Initech" not in client.get("/jobs").text and client.get("/jobs/1").status_code == 404
+    assert "No job with id 1" in client.post("/jobs/1/delete").text
+
+    run = tracker.record_apply(JOB, JD, folder, GATE, apply_output(folder), Config(root=tmp_path))
+    page = client.post(f"/jobs/{run.job_id}/delete", data={"files": "true"})
+    assert f"Deleted job {run.job_id} and 1 folder(s)." in page.text and not folder.exists()
+
+
 def test_files_are_served_only_from_applications(client):
     pdf = client.get("/files/applications/a/final/CV.pdf")
     assert pdf.status_code == 200 and pdf.headers["content-disposition"].startswith("inline")

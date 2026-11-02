@@ -13,10 +13,9 @@
       <a class="brand" href="/">Shortlist</a>
       {% set here = request.url.path %}
       <a href="/" class="{{ 'active' if here == '/' }}">Dashboard</a>
-      <a href="/jobs" class="{{ 'active' if here.startswith('/jobs') }}">Jobs</a>
-      <a href="/new" class="{{ 'active' if here == '/new' or here.startswith('/runs') }}">New application</a>
-      <a href="/add" class="{{ 'active' if here == '/add' }}">Log applied job</a>
-      <a href="/export.csv">Export CSV</a>
+      <a href="/jobs" class="{{ 'active' if here.startswith('/jobs') or here == '/add' }}">Jobs</a>
+      <a href="/new" class="btn green {{ 'active' if here == '/new' or here.startswith('/runs') }}">New</a>
+      <a href="/export.csv" class="btn gray">Export CSV</a>
     </nav>
   </header>
   <main>

@@ -205,6 +205,16 @@ def create_app(
             return _back(f"/jobs/{job_id}", error=str(e))
         return _back(f"/jobs/{job_id}", msg="Saved.")
 
+    @app.post("/jobs/{job_id}/delete")
+    def delete_job(job_id: int, files: Annotated[bool, Form()] = False):
+        if runner and any(r.job_id == job_id for r in runner.active()):
+            return _back(f"/jobs/{job_id}", error="A run for this job is still going; delete it once it's finished.")
+        try:
+            removed = tracker.delete(job_id, files_in=applications if files else None)
+        except TrackerError as e:
+            return _back("/jobs", error=str(e))
+        return _back("/jobs", msg=f"Deleted job {job_id}" + (f" and {len(removed)} folder(s)." if files else "; its files are still in applications/."))
+
     @app.get("/new", response_class=HTMLResponse)
     def new_form(request: Request):
         return page(request, "new.html", can_run=runner is not None)

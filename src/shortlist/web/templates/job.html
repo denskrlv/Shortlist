@@ -182,6 +182,17 @@
       </ul>
       <p class="muted small">Folder: <code>{{ job.folder }}</code></p>
     </div>
+
+    <div class="card">
+      <details>
+        <summary class="small">Delete this job</summary>
+        <form method="post" action="/jobs/{{ job.id }}/delete">
+          <p class="small">Removes the job from the tracker: its runs, status timeline{{ ' and the record of what you sent' if d.documents }}. This can't be undone.</p>
+          <label class="check"><input type="checkbox" name="files" value="true"> Also delete its folder{{ ', including the frozen sent/ copies' if d.documents }}</label>
+          <p><button class="danger" type="submit">Delete job {{ job.id }}</button></p>
+        </form>
+      </details>
+    </div>
   </div>
 </div>
 {% endblock %}

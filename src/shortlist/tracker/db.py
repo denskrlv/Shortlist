@@ -271,6 +271,44 @@ class Tracker:
             s.commit()
             return row
 
+    # --- deleting ------------------------------------------------------------------
+
+    def delete(self, job_id: int, *, files_in: Path | None = None) -> list[Path]:
+        """Forget a job: its runs, application, timeline and sent-document records.
+
+        With `files_in`, also remove the job's folders inside it (sent copies
+        included), unless another job uses the same folder. Returns those folders.
+        """
+        with self._session() as s:
+            job = s.get(Job, job_id)
+            if job is None:
+                raise TrackerError(f"No job with id {job_id}.")
+            runs = s.exec(select(Run).where(Run.job_id == job_id)).all()
+            app = s.exec(select(Application).where(Application.job_id == job_id)).first()
+            if app is not None:
+                for row in [*s.exec(select(StatusEvent).where(StatusEvent.application_id == app.id)).all(),
+                            *s.exec(select(Document).where(Document.application_id == app.id)).all()]:  # fmt: skip
+                    s.delete(row)
+                s.delete(app)
+                s.flush()
+            for run in runs:
+                s.delete(run)
+            folders = {job.folder, *(r.folder for r in runs)}
+            s.delete(job)
+            s.flush()
+            shared = {j.folder for j in s.exec(select(Job)).all()} | {r.folder for r in s.exec(select(Run)).all()}
+            s.commit()
+        if files_in is None:
+            return []
+        base = files_in.resolve()
+        removed = []
+        for stored in sorted(folders - shared):
+            folder = self.path(stored).resolve()
+            if folder.is_dir() and folder.is_relative_to(base) and folder != base:
+                shutil.rmtree(folder)  # sent/ files are read-only, but their directory isn't
+                removed.append(folder)
+        return removed
+
     # --- reading -------------------------------------------------------------------
 
     def _row(self, s: Session, job: Job) -> JobRow:

@@ -79,7 +79,7 @@ uv run shortlist ui
 - `track list` shows every job and the total applied.
 - `ui` opens the dashboard, jobs table and sent PDFs at http://127.0.0.1:8765. Its New application page checks your fit first (about 30 seconds, nothing written) and shows must-have coverage for each requirement. Then you choose whether to write the CV and letter, or tick "write straight away if it passes" to do both in one go. When it's done, you land on the job page with the verdict, report and PDFs.
 
-For jobs you applied to elsewhere, use `track add --jd jd.md --cv cv.pdf`, or the Log applied job page in the UI. Export everything with `track export --out jobs.csv`.
+For jobs you applied to elsewhere, use `track add --jd jd.md --cv cv.pdf`, or "+ Add an application made outside Shortlist" on the Jobs page in the UI. Export everything with `track export --out jobs.csv`. To remove a job from the history, use `track delete 3`, or Delete this job at the bottom of its page in the UI. Your files stay in `applications/` unless you pass `--files` (or tick the box).
 
 ## Configuration
 

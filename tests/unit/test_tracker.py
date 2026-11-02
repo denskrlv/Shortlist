@@ -180,6 +180,41 @@ def test_export_csv(tracker, config, tmp_path):
 # --- CLI -------------------------------------------------------------------------
 
 
+def test_delete_forgets_the_job_and_optionally_its_folder(tracker, config, tmp_path):
+    applications = tmp_path / "applications"
+    a, b = applications / "a", applications / "b"
+    tracker.record_apply(JOB, JD, a, GATE, apply_output(a), config)
+    other = JobText(text="Globex is hiring a Data Engineer. " * 10, origin="jd.md")
+    tracker.record_gate(JOB, other, b, GATE)
+    b.mkdir()
+    tracker.mark_applied(1, channel="LinkedIn")
+    assert (a / "sent" / "CV.pdf").exists()
+
+    assert tracker.delete(1) == []  # records only: the files stay
+    assert [r.job.id for r in tracker.rows()] == [2] and a.exists()
+    assert tracker.stats()["total_applied"] == 0 and tracker.dashboard().total_applied == 0
+    with pytest.raises(TrackerError, match="No job with id 1"):
+        tracker.delete(1)
+
+    tracker.record_apply(JOB, JD, a, GATE, apply_output(a), config)  # the same description comes back as a new job
+    tracker.mark_applied(3)
+    assert tracker.delete(3, files_in=applications) == [a.resolve()]
+    assert not a.exists() and b.exists()  # read-only sent/ copies included
+
+
+def test_delete_keeps_a_folder_another_job_uses(tracker, config, tmp_path):
+    applications = tmp_path / "applications"
+    shared = applications / "a"
+    tracker.record_gate(JOB, JD, shared, GATE)
+    tracker.record_gate(JOB, JobText(text="Globex is hiring a Data Engineer. " * 10, origin="jd.md"), shared, GATE)
+    shared.mkdir(parents=True)
+    assert tracker.delete(1, files_in=applications) == [] and shared.exists()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    tracker.record_gate(JOB, JD, outside, GATE)
+    assert tracker.delete(3, files_in=applications) == [] and outside.exists()
+
+
 def test_cli_track_flow(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     config = Config(root=tmp_path)
@@ -204,6 +239,12 @@ def test_cli_track_flow(tmp_path, monkeypatch):
 
     result = runner.invoke(cli.app, ["track", "export", "--out", "jobs.csv"])
     assert result.exit_code == 0 and "interview" in (tmp_path / "jobs.csv").read_text()
+
+    assert runner.invoke(cli.app, ["track", "delete", "1"], input="n\n").exit_code == 1
+    result = runner.invoke(cli.app, ["track", "delete", "1", "--files"], input="y\n")
+    assert result.exit_code == 0, result.output
+    assert "Deleted job 1" in result.output and "Removed applications/a/" in result.output and not folder.exists()
+    assert runner.invoke(cli.app, ["track", "delete", "1", "--yes"]).exit_code == 2
 
 
 def test_cli_track_add(tmp_path, monkeypatch):

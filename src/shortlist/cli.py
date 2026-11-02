@@ -749,6 +749,31 @@ def track_add(
     _print_total(tracker)
 
 
+@track_app.command("delete")
+def track_delete(
+    job_id: JobIdArgument,
+    files: Annotated[bool, typer.Option("--files", help="Also delete the job's folder in applications/, sent copies included.")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation.")] = False,
+) -> None:
+    """Remove a job from the tracker (runs, timeline and all); its files stay unless you pass --files."""
+    config = _config()
+    tracker = _tracker(config)
+    try:
+        job = tracker.detail(job_id).row.job
+    except TrackerError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from e
+    what = f"job {job_id} ({job.title} at {job.company})" + (f" and {job.folder}/" if files else "")
+    if not yes and not typer.confirm(f"Delete {what}? This can't be undone.", default=False):
+        raise typer.Exit(code=1)
+    removed = tracker.delete(job_id, files_in=config.applications_path if files else None)
+    console.print(f"[green]✓[/green] Deleted job {job_id}.")
+    for folder in removed:
+        console.print(f"[dim]Removed {_shown(config, folder)}/[/dim]")
+    if not files:
+        console.print(f"[dim]Its files are still in {job.folder}/[/dim]")
+
+
 @track_app.command("export")
 def track_export(out: Annotated[Path | None, typer.Option(help="CSV file to write (default: stdout).")] = None) -> None:
     """Export every tracked job as CSV."""
