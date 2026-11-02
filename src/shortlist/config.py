@@ -41,7 +41,7 @@ class LoopConfig(_Section):
 
 class GateConfig(_Section):
     max_missing_must_haves: int = 1
-    min_coverage: float = 0.6
+    min_coverage: float = 0.75
 
 
 class JudgeConfig(_Section):

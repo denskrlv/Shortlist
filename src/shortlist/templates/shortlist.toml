@@ -19,7 +19,7 @@ stretch_margin = 1.0        # STRETCH: this close to the threshold, no must-have
 
 [gate]
 max_missing_must_haves = 1
-min_coverage = 0.6
+min_coverage = 0.75         # must-have coverage, partial = ½
 
 [judge]
 letter_weight = 0.15

@@ -53,8 +53,8 @@ uv run shortlist judge my_cv.pdf jd.md
 uv run shortlist report applications/<folder>
 ```
 
-- `gate` is the quick go/no-go: dealbreakers plus must-have coverage.
-- `apply` gates the job, then writes, judges and revises. It accepts a file, a URL or `-` for stdin.
+- `gate` is the quick go/no-go: dealbreakers plus must-have coverage (partial counts as half; it must reach `gate.min_coverage`, 75% by default).
+- `apply` gates the job, then writes, judges and revises. It accepts a file, a URL or `-` for stdin. Workable links are read from Workable's public API; for pages behind a login, paste the text.
 - `judge` scores any CV against a job, your current one included.
 - `report` re-prints a past report.
 
@@ -77,9 +77,9 @@ uv run shortlist ui
 
 - `track applied` freezes the PDFs you sent into `sent/`.
 - `track list` shows every job and the total applied.
-- `ui` opens the dashboard, jobs table and sent PDFs at http://127.0.0.1:8765.
+- `ui` opens the dashboard, jobs table and sent PDFs at http://127.0.0.1:8765. Its New application page checks your fit first (about 30 seconds, nothing written) and shows must-have coverage for each requirement. Then you choose whether to write the CV and letter, or tick "write straight away if it passes" to do both in one go. When it's done, you land on the job page with the verdict, report and PDFs.
 
-For jobs you applied to elsewhere, use `track add --jd jd.md --cv cv.pdf`, or the Add page in the UI. Export everything with `track export --out jobs.csv`.
+For jobs you applied to elsewhere, use `track add --jd jd.md --cv cv.pdf`, or the Log applied job page in the UI. Export everything with `track export --out jobs.csv`.
 
 ## Configuration
 

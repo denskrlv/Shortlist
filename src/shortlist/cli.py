@@ -29,7 +29,7 @@ from shortlist.pipeline.scoring import CV_WEIGHTS, LETTER_WEIGHTS
 from shortlist.ats.extract import extract_text, page_count
 from shortlist.render.cv import RenderError
 from shortlist.report import RECOMMENDATION_EXPLAINED
-from shortlist.toolbox.check import check_toolbox
+from shortlist.toolbox.check import check_toolbox, unusable_reason
 from shortlist.toolbox.claims import build_claims
 from shortlist.toolbox.github import GhClient, GitHubError, RepoSummary, list_repos
 from shortlist.toolbox.github_import import ImportResult, import_repos
@@ -260,14 +260,9 @@ def toolbox_import_github(
 
 def _usable_toolbox(path: Path | None) -> Toolbox:
     toolbox = _load(path)
-    errors = [i for i in toolbox.issues if i.severity == "error"]
-    if errors or toolbox.profile is None:
-        console.print("[red]The toolbox has errors.[/red] Run [bold]shortlist toolbox check[/bold] and fix them first.")
-        raise typer.Exit(code=2)
-    if not build_claims(toolbox):
-        console.print(
-            "[red]No usable claims:[/red] every toolbox file is still a draft. Review them and set `status: reviewed`."
-        )
+    if reason := unusable_reason(toolbox):
+        problem, _, advice = reason.partition(". ")
+        console.print(f"[red]{problem}.[/red] {advice}")
         raise typer.Exit(code=2)
     return toolbox
 

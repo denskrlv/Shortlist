@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ run.title or 'New application' }} · Shortlist{% endblock %}
+{% block head %}{% if not run.finished %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block content %}
+{% set gate = run.gate %}
+<div class="title-row">
+  <div>
+    <div class="muted small"><a href="/new">New application</a> / run {{ run.id }}</div>
+    <h1>{{ run.job.title if run.job else 'Reading the job description' }}</h1>
+    <div class="muted">
+      {% if run.job %}{{ run.job.company }}{% if run.job.location %} · {{ run.job.location }}{% endif %} · {% endif %}
+      {% if run.url %}<a href="{{ run.url }}" rel="noreferrer noopener" target="_blank">posting</a> · {% endif %}
+      started {{ run.started.strftime('%H:%M') }}{% if not run.finished %} · {{ run.minutes }} min so far{% endif %}
+      {% if run.job_id %} · <a href="/jobs/{{ run.job_id }}">job page</a>{% endif %}
+    </div>
+  </div>
+  <div>
+    {% if gate and gate.must_have_coverage is not none %}<span class="score {{ 'good' if run.fit == 'strong' else 'close' if run.fit == 'fair' else 'low' }}" style="font-size:1.6rem">{{ '%.0f' % (gate.must_have_coverage * 100) }}%</span><span class="muted"> fit</span>{% endif %}
+    {% if run.state == 'stopped' %}<span class="pill GATED">STOPPED</span>
+    {% elif run.state == 'checked' %}<span class="pill PASSED">PASSED</span>
+    {% elif run.state == 'failed' %}<span class="pill NO-GO">FAILED</span>
+    {% elif run.state == 'done' %}<span class="pill {{ run.recommendation }}">{{ run.recommendation }}</span>
+    {% else %}<span class="pill generated">{{ run.state }}</span>{% endif %}
+  </div>
+</div>
+
+{% if run.state == 'queued' %}
+  <div class="card muted">Waiting for {{ ahead }} other run{{ 's' if ahead != 1 }} to finish first.</div>
+{% endif %}
+
+{% if run.state == 'failed' %}
+  <div class="flash err">{{ run.error }}</div>
+  <p><a href="/new">Try again</a>{% if 'paste' in run.error %}, pasting the description instead of the link{% endif %}.</p>
+{% endif %}
+
+{% if run.state == 'done' %}
+  <div class="card">
+    <h2>Done: scored {{ '%.2f' % run.score }}</h2>
+    <p>Saved to <code>{{ folder }}</code> (tracking is off, so there's no job page).</p>
+  </div>
+{% endif %}
+
+{% if gate %}
+<div class="card">
+  {% if run.state == 'checked' %}
+    <h2>{{ 'Strong fit' if run.fit == 'strong' else 'Fair fit' }}: worth writing for</h2>
+  {% elif run.state == 'stopped' %}
+    <h2>Weak fit: probably not worth applying</h2>
+  {% else %}
+    <h2>Fit check</h2>
+  {% endif %}
+
+  {% if gate.reasons %}<ul>{% for reason in gate.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
+  {% for f in gate.findings if not f.stop %}<p class="warn">! {{ f.rule }}: {{ f.message }}</p>{% endfor %}
+  {% if gate.coverage %}<p>{{ gate.coverage.summary }}</p>{% endif %}
+
+  {% if run.state in ('checked', 'stopped') %}
+    <div class="actions">
+      <form method="post" action="/runs/{{ run.id }}/write">
+        <button type="submit" class="{{ 'secondary' if run.state == 'stopped' }}">{{ 'Write CV & letter' if run.state == 'checked' else 'Write it anyway' }}</button>
+      </form>
+      {% if run.job_id %}<a class="small" href="/jobs/{{ run.job_id }}" style="align-self:center">Not now: keep it in Jobs</a>{% endif %}
+    </div>
+    <p class="muted small">
+      Must-have coverage (partial counts as half) must reach {{ '%.0f' % (min_coverage * 100) }}%. It's a filter, not a forecast:
+      the judge also scores impact, relevance and wording, and only sees the PDF. Writing takes a few minutes.
+    </p>
+  {% endif %}
+
+  {% if gate.coverage %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Requirement</th><th>Fit</th><th>Why</th></tr></thead>
+      <tbody>
+        {% for a in gate.coverage.assessments %}{% set req = requirements.get(a.requirement_id) %}
+          <tr>
+            <td class="muted small">{{ a.requirement_id }}</td>
+            <td>{{ req.text if req else a.requirement_id }}</td>
+            <td><span class="score {{ 'good' if a.status == 'covered' else 'close' if a.status == 'partial' else 'low' }}">{{ a.status }}</span></td>
+            <td class="small">{{ a.reason }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if run.steps %}
+<div class="card">
+  <h2>Progress</h2>
+  <ul class="timeline steps">{% for s in run.steps %}<li>{{ s }}</li>{% endfor %}</ul>
+  {% if not run.finished %}<p class="muted small">This page refreshes itself. You can leave it: the job shows up in Jobs when it's done.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

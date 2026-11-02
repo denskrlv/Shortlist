@@ -177,7 +177,7 @@ As built in M2 (`toolbox/github.py` + `toolbox/github_import.py`, prompt in `pro
 1. **Ingest.** Plain text, a file (`.md`, `.txt`, `.pdf`), or a URL. URLs go through `httpx` + `trafilatura`. If the page needs a login or JavaScript (LinkedIn, some Workday sites), it fails clearly and asks you to paste the text. Everything is saved to `applications/<date>-<company>-<role>/jd.md`.
 2. **Parse → `JobSpec`:** title, company, seniority, location/remote, `must_haves[{id, text, keywords}]`, `nice_to_haves[]`, keywords, stack, values/tone, red flags, salary if stated.
 3. **Gate.** First a deterministic check of `preferences.dealbreakers` (location, onsite, salary below the floor, blocked keywords). Then an LLM pass classifies each must-have as *covered / partial / missing*, citing claim IDs.
-   It **stops** if a dealbreaker is hit, or if `missing_must_haves > gate.max_missing` (default 1), or if `coverage < gate.min_coverage` (default 0.6). It prints the reasons. `--force` continues anyway.
+   It **stops** if a dealbreaker is hit, or if `missing_must_haves > gate.max_missing` (default 1), or if `coverage < gate.min_coverage` (default 0.75). It prints the reasons. `--force` continues anyway.
 
    As built in M3 (`job/ingest.py`, `job/parse.py`, `pipeline/gate.py`, prompts `parse_job.md` and `gate.md`):
    - **Requirements are things a CV can show.** Attitudes go to `tone`. Location, travel and visa conditions go to a separate `logistics` list, so they don't count as coverage misses.
@@ -441,7 +441,7 @@ shortlist track export [--out jobs.csv]
 [toolbox]  path = "toolbox"
 [output]   language = "en"; cv_theme = "engineeringresumes"; letter_template = "default"; page_limit = 1
 [loop]     threshold = 7.5; max_iterations = 4; plateau_delta = 0.3
-[gate]     max_missing_must_haves = 1; min_coverage = 0.6
+[gate]     max_missing_must_haves = 1; min_coverage = 0.75
 [judge]    letter_weight = 0.15; samples = 1          # samples>1 → median (later)
 [models]   parser = "sonnet"; gate = "sonnet"; selector = "sonnet"; generator = "opus"; verifier = "sonnet"; judge = "sonnet"
 [limits]   keyword_max_repeats = 3; skills_max_items = 18

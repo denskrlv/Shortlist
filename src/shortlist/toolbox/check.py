@@ -8,11 +8,21 @@ from __future__ import annotations
 
 import re
 
+from .claims import build_claims
 from .loader import Toolbox
 from .models import Experience, Issue, Project, Skills
 
 _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 _HAS_NUMBER = re.compile(r"\d")
+
+
+def unusable_reason(toolbox: Toolbox) -> str | None:
+    """Why generation can't start with this toolbox (for `gate`, `apply` and the UI), or None."""
+    if toolbox.profile is None or any(i.severity == "error" for i in toolbox.issues):
+        return "The toolbox has errors. Run `shortlist toolbox check` and fix them first."
+    if not build_claims(toolbox):
+        return "No usable claims: every toolbox file is still a draft. Review them and set `status: reviewed`."
+    return None
 
 
 def check_toolbox(toolbox: Toolbox) -> list[Issue]:

@@ -1,7 +1,9 @@
 """The local tracker UI (PLAN.md §9a): `shortlist ui` → http://127.0.0.1:8765.
 
 Server-rendered pages and plain HTML forms (post, then redirect), no JavaScript
-and no external assets. Bound to localhost; requests with a foreign Host or a
+and no external assets. New application runs `apply` in a background thread: a
+fit check first, then (on your click, or automatically when it passes) the writing.
+Its progress page refreshes itself until the run lands on the job page. Bound to localhost; requests with a foreign Host or a
 cross-site Origin are refused, and files are served only from `applications/`.
 """
 
@@ -29,6 +31,8 @@ from shortlist.job.parse import JobSpec, parse_job
 from shortlist.llm import LLMBackend, LLMError
 from shortlist.pipeline.scoring import CV_WEIGHTS, LETTER_WEIGHTS
 from shortlist.tracker import STATUSES, Tracker, TrackerError
+
+from .runs import ApplyRunner
 
 HERE = Path(__file__).parent
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
@@ -80,8 +84,9 @@ def create_app(
     backend: Callable[[], LLMBackend] | None = None,
     allowed_hosts: list[str] | None = None,
 ) -> FastAPI:
-    """`backend` makes the LLM client for parsing pasted job descriptions (only needed by Add)."""
+    """`backend` makes the LLM client for New application and for parsing in Add (neither works without it)."""
     tracker = Tracker.from_config(config)
+    runner = ApplyRunner(config, backend) if backend is not None else None
     applications = config.applications_path.resolve()
     hosts = allowed_hosts or LOCAL_HOSTS
     app = FastAPI(title="Shortlist", docs_url=None, redoc_url=None, openapi_url=None)
@@ -101,6 +106,8 @@ def create_app(
     templates.env.filters["markdown"] = _markdown.render
     templates.env.globals.update(statuses=STATUSES, threshold=config.loop.threshold, ghosted_days=config.tracker.ghosted_after_days)
     templates.env.globals["score_class"] = lambda score: score_class(score, config.loop.threshold)
+    templates.env.globals["active_runs"] = runner.active if runner else list
+    app.state.runner = runner
 
     def page(request: Request, name: str, **context) -> HTMLResponse:
         context |= {"msg": request.query_params.get("msg", ""), "error": request.query_params.get("error", "")}
@@ -161,6 +168,7 @@ def create_app(
             letter_criteria=[(name, w) for name, w in LETTER_WEIGHTS.items()],
             documents=[(k, url, doc) for k, url, doc in documents if url],
             next_steps=NEXT_STEPS.get(detail.row.status, []),
+            can_write=runner is not None and not apply_runs,
             today=dt.date.today().isoformat(),
         )
 
@@ -196,6 +204,48 @@ def create_app(
         except TrackerError as e:
             return _back(f"/jobs/{job_id}", error=str(e))
         return _back(f"/jobs/{job_id}", msg="Saved.")
+
+    @app.get("/new", response_class=HTMLResponse)
+    def new_form(request: Request):
+        return page(request, "new.html", can_run=runner is not None)
+
+    @app.post("/new")
+    def new(url: Annotated[str, Form()] = "", jd: Annotated[str, Form()] = "", auto: Annotated[bool, Form()] = False):
+        url, text = url.strip(), jd.strip()
+        if runner is None:
+            return _back("/new", error="Generating needs Claude; start the UI with `shortlist ui`.")
+        if url and text:
+            return _back("/new", error="Give either a URL or the pasted description, not both.")
+        if url and not url.startswith(("http://", "https://")):
+            return _back("/new", error="The posting URL must start with http:// or https://.")
+        if not url and len(text) < MIN_CHARS:
+            return _back("/new", error=f"Paste the whole job description ({len(text)} characters is too short), or give its URL.")
+        run = runner.start(url=url, text=text, auto=auto)
+        return _back(f"/runs/{run.id}")
+
+    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    def run_page(request: Request, run_id: int):
+        run = runner.get(run_id) if runner else None
+        if run is None:
+            raise HTTPException(404, "No such run (runs are forgotten when the UI restarts; finished ones are in Jobs).")
+        if run.state == "done" and run.job_id is not None:
+            return _back(f"/jobs/{run.job_id}", msg=f"{run.recommendation}: scored {run.score:.2f}. Read the report, then check the PDFs.")
+        shown = tracker.rel(run.folder) if run.folder else None
+        requirements = {r.id: r for r in run.job.must_haves + run.job.nice_to_haves} if run.job else {}
+        return page(
+            request, "run.html", run=run, ahead=runner.ahead_of(run), folder=shown, requirements=requirements,
+            min_coverage=config.gate.min_coverage,
+        )  # fmt: skip
+
+    @app.post("/runs/{run_id}/write")
+    def write_run(run_id: int):
+        run = runner.get(run_id) if runner else None
+        if run is None:
+            raise HTTPException(404, "No such run.")
+        if not runner.write(run):
+            where = f"/jobs/{run.job_id}" if run.state == "done" and run.job_id else f"/runs/{run_id}"
+            return _back(where, error="This run isn't waiting for a decision.")
+        return _back(f"/runs/{run_id}")
 
     @app.get("/add", response_class=HTMLResponse)
     def add_form(request: Request):

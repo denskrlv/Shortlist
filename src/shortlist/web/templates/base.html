@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Shortlist{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
+  {% block head %}{% endblock %}
 </head>
 <body>
   <header class="top">
@@ -13,13 +14,17 @@
       {% set here = request.url.path %}
       <a href="/" class="{{ 'active' if here == '/' }}">Dashboard</a>
       <a href="/jobs" class="{{ 'active' if here.startswith('/jobs') }}">Jobs</a>
-      <a href="/add" class="{{ 'active' if here == '/add' }}">Add application</a>
+      <a href="/new" class="{{ 'active' if here == '/new' or here.startswith('/runs') }}">New application</a>
+      <a href="/add" class="{{ 'active' if here == '/add' }}">Log applied job</a>
       <a href="/export.csv">Export CSV</a>
     </nav>
   </header>
   <main>
     {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
     {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+    {% if not here.startswith('/runs') %}{% for r in active_runs() %}
+      <div class="flash run"><a href="/runs/{{ r.id }}">{{ r.title or 'An application' }}</a> is being written ({{ r.state }})…</div>
+    {% endfor %}{% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>

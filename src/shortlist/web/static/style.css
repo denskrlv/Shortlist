@@ -87,6 +87,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
 .flash { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; }
 .flash.ok { background: var(--good-soft); color: var(--good); }
 .flash.err { background: var(--low-soft); color: var(--low); }
+.flash.run { background: var(--accent-soft); color: var(--accent); }
 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -128,6 +129,10 @@ input, select, textarea, button {
 }
 textarea { width: 100%; min-height: 6rem; resize: vertical; }
 input[type=file] { padding: 4px; }
+label.check { display: flex; gap: 8px; align-items: center; color: var(--text); }
+label.check input { display: inline; width: auto; margin: 0; }
+.or { text-align: center; margin: .75rem 0 0; }
+.steps li:last-child { font-weight: 600; }
 label { display: block; font-size: .85rem; color: var(--muted); margin: .6rem 0 .2rem; }
 label input, label select, label textarea { display: block; width: 100%; margin-top: .2rem; color: var(--text); }
 button { cursor: pointer; background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }

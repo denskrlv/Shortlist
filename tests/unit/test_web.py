@@ -127,3 +127,81 @@ def test_foreign_hosts_and_cross_site_posts_are_refused(config, client):
     assert client.post("/jobs/1/status", data={"status": "skipped"}, headers={"sec-fetch-site": "cross-site"}).status_code == 403
     ok = client.post("/jobs/1/status", data={"status": "skipped"}, headers={"origin": "http://127.0.0.1:8765"})
     assert ok.status_code == 200 and "Status: skipped." in ok.text
+
+
+# --- New application ---------------------------------------------------------------
+
+
+@pytest.fixture
+def runner_client(config, tmp_path):
+    from test_apply import FILES
+    from test_evals import responder
+
+    for name, text in FILES.items():
+        (tmp_path / "toolbox" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "toolbox" / name).write_text(text)
+    backend = FakeBackend(responder)
+    return TestClient(create_app(config, backend=lambda: backend), base_url="http://127.0.0.1")
+
+
+def test_new_application_checks_its_input(client, runner_client):
+    assert "disabled" in client.get("/new").text  # no Claude, no generating
+    assert "needs Claude" in client.post("/new", data={"jd": LONG_JD}).text
+    assert "not both" in runner_client.post("/new", data={"url": "https://x.example/1", "jd": LONG_JD}).text
+    assert "must start with http" in runner_client.post("/new", data={"url": "javascript:alert(1)"}).text
+    assert "too short" in runner_client.post("/new", data={"jd": "Engineer wanted"}).text
+    assert runner_client.get("/runs/9").status_code == 404
+
+
+def test_new_application_checks_fit_first_then_writes_on_request(runner_client, tracker):
+    from test_apply import JD
+
+    response = runner_client.post("/new", data={"jd": JD * 5}, follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/runs/1"
+    runner = runner_client.app.state.runner
+    runner.wait()
+    page = runner_client.get("/runs/1")
+    assert "Strong fit" in page.text and "PASSED" in page.text and "100%" in page.text and "Write CV &amp; letter" in page.text
+    assert tracker.rows()[0].run.verdict == "PASSED" and not any(s.startswith("Iteration") for s in runner.get(1).steps)
+    assert "Write CV &amp; letter" in runner_client.get("/jobs/1").text  # also offered on the job page
+
+    assert runner_client.post("/runs/1/write", follow_redirects=False).headers["location"] == "/runs/1"
+    runner.wait()
+    done = runner_client.get("/runs/1", follow_redirects=False)
+    assert done.status_code == 303 and done.headers["location"].startswith("/jobs/1?msg=GO")
+    page = runner_client.get(done.headers["location"])
+    assert "scored 7.80" in page.text and "Documents (not sent yet)" in page.text and "Write CV &amp; letter" not in page.text
+    assert any(s.startswith("Iteration 1 scored") for s in runner.get(1).steps)
+    assert tracker.rows()[0].run.verdict == "GO"
+    assert "waiting for a decision" in runner_client.post("/runs/1/write").text
+
+
+def test_new_application_can_write_straight_after_a_passing_check(runner_client):
+    from test_apply import JD
+
+    runner_client.post("/new", data={"jd": JD * 5, "auto": "true"})
+    runner_client.app.state.runner.wait()
+    assert runner_client.get("/runs/1", follow_redirects=False).headers["location"].startswith("/jobs/1?msg=GO")
+
+
+def test_new_application_stopped_by_the_gate_can_be_written_anyway(runner_client, tracker):
+    from test_apply import JD
+
+    runner_client.post("/new", data={"jd": "STAFF " + JD * 5, "auto": "true"})  # auto never overrides a stop
+    runner = runner_client.app.state.runner
+    runner.wait()
+    page = runner_client.get("/runs/1")
+    assert "STOPPED" in page.text and "Weak fit" in page.text and "Write it anyway" in page.text
+    assert tracker.rows()[0].run.verdict == "GATED"
+    assert "Write CV &amp; letter" not in runner_client.get("/jobs/1").text
+    runner_client.post("/runs/1/write")
+    runner.wait()
+    assert runner.get(1).state == "done"
+
+
+def test_new_application_reports_failures(runner_client, tmp_path):
+    (tmp_path / "toolbox" / "profile.md").unlink()
+    runner_client.post("/new", data={"jd": LONG_JD})
+    runner_client.app.state.runner.wait()
+    page = runner_client.get("/runs/1")
+    assert "FAILED" in page.text and "The toolbox has errors" in page.text

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}New application · Shortlist{% endblock %}
+{% block content %}
+<div class="title-row">
+  <div>
+    <h1>New application</h1>
+    <div class="muted">Give a job posting. Shortlist first checks your fit against it (about 30 seconds, nothing written), then you decide whether it writes your CV and cover letter.</div>
+  </div>
+</div>
+
+{% if not can_run %}
+  <div class="flash err">Generating needs Claude, which isn't available here. Start the UI with <code>shortlist ui</code>.</div>
+{% endif %}
+
+<form class="card" method="post" action="/new">
+  <label>Posting URL <input type="url" name="url" placeholder="https://…" autofocus></label>
+  <p class="muted small or">or, if the page needs a login (LinkedIn, Workday…)</p>
+  <label>Job description (paste all of it) <textarea name="jd" style="min-height:14rem"></textarea></label>
+  <label class="check"><input type="checkbox" name="auto" value="true"> Write the CV and letter straight away if the fit check passes</label>
+  <p><button type="submit" {{ 'disabled' if not can_run }}>Check my fit</button></p>
+</form>
+{% endblock %}

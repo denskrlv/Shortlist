@@ -134,6 +134,33 @@ def test_ingest_url_failures_suggest_pasting(status, html, message):
     assert "pbpaste" in str(error.value)
 
 
+def test_ingest_reads_workable_postings_from_the_api():
+    posting = {
+        "title": "Junior Quant",
+        "location": {"city": "Amsterdam", "country": "Netherlands"},
+        "workplace": "on_site",
+        "description": "<p>We trade &amp; research.</p>" + "<p>Build models.</p>" * 20,
+        "requirements": "<ul><li>Python</li><li>Statistics</li></ul>",
+    }
+    seen = []
+
+    def reply(request):
+        seen.append(str(request.url))
+        if "/jobs/" in str(request.url):
+            return httpx.Response(200, json=posting)
+        return httpx.Response(200, json={"name": "Pinely"})
+
+    client = httpx.Client(transport=httpx.MockTransport(reply))
+    result = ingest("https://apply.workable.com/pinely/j/8189DEBA80/", client=client)
+    assert seen == [
+        "https://apply.workable.com/api/v2/accounts/pinely/jobs/8189DEBA80",
+        "https://apply.workable.com/api/v1/accounts/pinely",
+    ]
+    assert result.text.startswith("# Junior Quant\n\nCompany: Pinely\nLocation: Amsterdam, Netherlands")
+    assert "We trade & research." in result.text and "- Python\n- Statistics" in result.text
+    assert result.url == "https://apply.workable.com/pinely/j/8189DEBA80/"
+
+
 # --- parse -----------------------------------------------------------------------
 
 
@@ -226,7 +253,8 @@ def gate_with(reply, preferences=None, config=GateConfig()):
 
 
 def test_gate_passes_with_one_missing_must_have():
-    result, backend = gate_with(coverage_reply("covered", "covered", "missing", "missing", "missing", claim_ids=GOOD_IDS))
+    reply = coverage_reply("covered", "covered", "missing", "missing", "missing", claim_ids=GOOD_IDS)
+    result, backend = gate_with(reply, config=GateConfig(min_coverage=0.6))
     assert result.passed and result.missing_must_haves == 1
     assert result.must_have_coverage == pytest.approx(0.667)
     prompt = backend.calls[0].prompt
@@ -237,7 +265,15 @@ def test_gate_stops_on_too_many_missing():
     result, _ = gate_with(coverage_reply("covered", "missing", "missing", claim_ids=GOOD_IDS))
     assert not result.passed
     assert result.reasons[0] == "2 must-haves missing (allowed: 1)"
-    assert "coverage 33% is below 60%" in result.reasons[1]
+    assert "coverage 33% is below 75%" in result.reasons[1]
+
+
+def test_gate_default_bar_stops_mostly_partial_coverage():
+    # 2 covered + 1 partial of 3 must-haves is 83%; 1 covered + 2 partial is 67%, below the default 75%.
+    ids = GOOD_IDS | {"M3": ["skills#aaaa1111"]}
+    assert gate_with(coverage_reply("covered", "covered", "partial", claim_ids=ids))[0].passed
+    result, _ = gate_with(coverage_reply("covered", "partial", "partial", claim_ids=ids))
+    assert not result.passed and result.reasons == ["must-have coverage 67% is below 75%"]
 
 
 def test_gate_dealbreaker_skips_the_llm():

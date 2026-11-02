@@ -40,6 +40,13 @@
         {% endfor %}
       {% else %}
         <p class="muted">No PDFs for this job{{ ': the gate stopped it before anything was written' if row.run and row.run.verdict == 'GATED' }}.</p>
+        {% if can_write and jd and not (row.run and row.run.verdict == 'GATED') %}
+          <form method="post" action="/new">
+            <input type="hidden" name="jd" value="{{ jd }}">
+            <input type="hidden" name="auto" value="true">
+            <button type="submit">Write CV &amp; letter</button>
+          </form>
+        {% endif %}
       {% endif %}
     </div>
 
