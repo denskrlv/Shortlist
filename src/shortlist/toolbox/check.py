@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .claims import build_claims
+from .claims import build_claims, situation_claims
 from .loader import Toolbox
 from .models import Experience, Issue, Project, Skills
 
@@ -34,6 +34,10 @@ def check_toolbox(toolbox: Toolbox) -> list[Issue]:
         issues.append(Issue("warning", "skills", "skills.md is missing"))
     if toolbox.preferences is None and toolbox.root.is_dir():
         issues.append(Issue("warning", "preferences", "preferences.md is missing; the gate can't check dealbreakers"))
+    if toolbox.situation is None and toolbox.root.is_dir():
+        issues.append(Issue("info", "situation", "situation.md is missing; answers about visa, notice period or motivation can't be written"))
+    elif toolbox.situation is not None and not situation_claims(toolbox, include_drafts=True):
+        issues.append(Issue("warning", "situation", "no bullets: nothing here can answer an application question"))
 
     reviewed = [f for f in toolbox.files() if not f.is_draft]
     if toolbox.root.is_dir() and not any(isinstance(f.data, (Experience, Project)) for f in reviewed):

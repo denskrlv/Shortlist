@@ -79,7 +79,7 @@ class StatusEvent(SQLModel, table=True):
 class Document(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     application_id: int = Field(foreign_key="application.id", index=True)
-    kind: str  # cv | letter
+    kind: str  # cv | letter | answers
     path: str
     sha256: str
     frozen_at: NaiveDatetime = Field(default_factory=now)

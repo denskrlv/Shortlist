@@ -171,3 +171,9 @@ details summary { cursor: pointer; font-weight: 600; }
 details + details { margin-top: 10px; }
 code { font-family: var(--mono); font-size: .85em; }
 .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
+
+.qa { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.qa .question { font-weight: 600; margin-bottom: 4px; }
+textarea.answer { min-height: 7rem; background: var(--bg); }
+.question-block + .question-block { margin-top: 10px; padding-top: 6px; border-top: 1px dashed var(--line); }
+details.questions { margin: .75rem 0; }

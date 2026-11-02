@@ -50,6 +50,9 @@
     <h2>Fit check</h2>
   {% endif %}
 
+  {% if run.questions and run.state in ('checked', 'stopped', 'writing', 'queued') %}
+    <p class="small">{{ run.questions | length }} application question{{ 's' if run.questions | length != 1 }} will be answered after writing.</p>
+  {% endif %}
   {% if gate.reasons %}<ul>{% for reason in gate.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
   {% for f in gate.findings if not f.stop %}<p class="warn">! {{ f.rule }}: {{ f.message }}</p>{% endfor %}
   {% if gate.coverage %}<p>{{ gate.coverage.summary }}</p>{% endif %}

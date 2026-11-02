@@ -27,7 +27,7 @@ uv run shortlist doctor
 uv run shortlist init
 ```
 
-`init` creates `shortlist.toml` and `toolbox/`, with one Markdown file per job, project and degree, plus `profile.md`, `skills.md` and `preferences.md`. Facts go in the `## Highlights` bullets: one bullet is one claim. Only files with `status: reviewed` are ever used.
+`init` creates `shortlist.toml` and `toolbox/`, with one Markdown file per job, project and degree, plus `profile.md`, `skills.md`, `preferences.md` and `situation.md`. Facts go in the `## Highlights` bullets: one bullet is one claim. Only files with `status: reviewed` are ever used.
 
 ```bash
 uv run shortlist toolbox import-github
@@ -63,6 +63,20 @@ uv run shortlist report applications/<folder>
 - `final/` has the PDFs.
 - `report.md` has the GO / STRETCH / NO-GO verdict, the score history, the real gaps and what to check by hand.
 - `iterations/NN/trace.md` lists every line next to the claims behind it.
+
+## Answer application questions
+
+Forms often ask more than a CV: why this company, your visa situation, your notice period. Put those facts in `toolbox/situation.md`, one bullet per fact under any heading (`## Work authorization`, `## Availability`, `## Motivation`, `## Salary`). Write them exactly as you'd want them said, especially the visa ones: answers can only restate them. They never go on a CV or in a letter.
+
+```bash
+uv run shortlist answer 3 "Why do you want to work at Initech?" "What is your current visa situation?" --max-chars 600
+```
+
+- Answers use the job description for anything about the company, and your toolbox and `situation.md` for anything about you. They're fact-checked and repaired like the letter; one that can't be backed is dropped.
+- When a question needs a fact you haven't written down, the answer says what's missing. Add it to `situation.md` and ask again; asking the same question replaces its answer.
+- `--max-words` (150 by default) or `--max-chars` sets the length limit.
+- Answers are saved in the job's folder as `answers.md`, and `track applied` freezes that into `sent/` with the PDFs.
+- In the UI, New application has an optional Application questions section: up to 3 questions, each with its own limit in words or characters. They're answered after the CV and letter are written (about a minute more), so a job you stop at the fit check costs nothing. The job page has the same blocks for adding or redoing questions later; that page takes about a minute to load while it writes.
 
 ## Track applications
 

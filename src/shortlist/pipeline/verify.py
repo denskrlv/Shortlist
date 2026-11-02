@@ -20,7 +20,9 @@ from shortlist.llm import LLMBackend, structured
 from .context import JobContext
 from .generate import Bullet, CVContent, EntryContent, LETTER_MAX_WORDS, LetterContent, SkillGroup
 
-ItemKind = Literal["headline", "summary", "bullet", "paragraph"]
+ItemKind = Literal["headline", "summary", "bullet", "paragraph", "answer"]
+# Items that may also state facts about the company or role, from the job description.
+_ABOUT_THE_JOB = ("paragraph", "headline", "answer")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _LEAD = re.compile(r"\b(led|lead|leading|managed|manage|managing|mentored|supervised|headed|directed|spearheaded|oversaw)\b", re.I)
 _LEAD_ROLE = re.compile(r"\b(lead|manager|head|director|principal|owner|founder|supervisor)\b", re.I)
@@ -106,7 +108,7 @@ def deterministic_issues(item: Item, ctx: JobContext) -> list[str]:
     allowed = set().union(*(_numbers(c.text) for c in cited)) if cited else set()
     if item.slug:  # the entry's own facts (role, dates) may be restated, e.g. "a 3-person team"
         allowed |= set().union(set(), *(_numbers(c.text) for c in ctx.claims_for(item.slug) if c.kind != "highlight"))
-    if item.kind in ("paragraph", "headline"):
+    if item.kind in _ABOUT_THE_JOB:
         allowed |= _numbers(ctx.jd_text)
     if extra := sorted(_numbers(item.text) - allowed):
         issues.append(f"number(s) {', '.join(extra)} not in the cited claims")
@@ -137,7 +139,7 @@ def _verify_prompt(items: list[Item], ctx: JobContext) -> str:
     lines = [f"Candidate's own headlines: {' | '.join(profile.headlines) or '(none)'}"]
     lines += ["Candidate's roles and projects:"]
     lines += [f"- {c.text}" for c in ctx.claims if c.kind in ("role", "project", "degree")]
-    if any(i.kind in ("paragraph", "headline") for i in items):
+    if any(i.kind in _ABOUT_THE_JOB for i in items):
         lines += ["", "Job description (source for statements about the company or role):", ctx.jd_text[:6000]]
     lines += ["", "Items to check:"]
     for item in items:
@@ -193,7 +195,7 @@ def _repair_prompt(items: list[Item], ctx: JobContext) -> str:
         pool = ctx.claims_for(item.slug) if item.slug else ctx.claims
         lines += [f"- [{c.id}] {c.text}" for c in pool] or ["(no claims available)"]
         lines.append("")
-    if any(i.kind in ("paragraph", "headline") for i in items):
+    if any(i.kind in _ABOUT_THE_JOB for i in items):
         lines += ["Job description (for company facts):", ctx.jd_text[:6000]]
     return "\n".join(lines)
 

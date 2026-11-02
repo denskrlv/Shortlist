@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_questions.html" import question_blocks %}
 {% set job = row.job %}{% set app = row.application %}
 {% block title %}{{ job.company }} · {{ job.title }} · Shortlist{% endblock %}
 {% block content %}
@@ -49,6 +50,47 @@
         {% endif %}
       {% endif %}
     </div>
+
+    {% if answers or can_answer %}
+    <div class="card" id="questions">
+      <h2>Application questions</h2>
+      {% if sent_answers %}
+        {% set doc, url = sent_answers %}
+        <p class="muted small">Answers frozen in <code>sent/</code> on {{ doc.frozen_at.strftime('%Y-%m-%d') }}{% if url %}: <a href="{{ url }}">answers.md</a>{% endif %}. New answers below aren't part of what you sent.</p>
+      {% endif %}
+      {% for a in answers %}
+        <div class="qa">
+          <div class="question">{{ a.question }}</div>
+          {% if a.text %}
+            <textarea class="answer" readonly aria-label="Answer to: {{ a.question }}">{{ a.text }}</textarea>
+            {% set used = a.text.split() | length if a.unit == 'words' else a.text | length %}
+            <div class="small muted">
+              {{ a.status }} · {{ used }}/{{ a.limit }} {{ 'words' if a.unit == 'words' else 'characters' }}{% if used > a.limit %} · <span class="warn">over the limit, trim it</span>{% endif %}
+            </div>
+          {% else %}
+            <p class="small muted">No answer: nothing in your toolbox backs one.</p>
+          {% endif %}
+          {% if a.missing %}<p class="small"><span class="warn">Missing:</span> {{ a.missing | join('; ') }}</p>{% endif %}
+          {% if a.sources or a.issues %}
+          <details>
+            <summary class="small">Sources and fact check</summary>
+            <ul class="small">
+              {% for text in a.cited %}<li>{{ text }}</li>{% endfor %}
+              {% for issue in a.issues %}<li class="muted">{{ issue }}</li>{% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </div>
+      {% endfor %}
+      {% if can_answer %}
+      <form method="post" action="/jobs/{{ job.id }}/answers">
+        {{ question_blocks(job.company) }}
+        <p><button type="submit">Write answers</button></p>
+        <p class="muted small">Takes about a minute while the page loads. Answers come from your toolbox and <code>situation.md</code> (visa, notice period, motivation) and are fact-checked like the letter. Asking the same question again replaces its answer.</p>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
 
     {% if latest %}
     <div class="card table-wrap">

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_questions.html" import question_blocks %}
 {% block title %}New application · Shortlist{% endblock %}
 {% block content %}
 <div class="title-row">
@@ -16,6 +17,11 @@
   <label>Posting URL <input type="url" name="url" placeholder="https://…" autofocus></label>
   <p class="muted small or">or, if the page needs a login (LinkedIn, Workday…)</p>
   <label>Job description (paste all of it) <textarea name="jd" style="min-height:14rem"></textarea></label>
+  <details class="questions">
+    <summary>Application questions (optional)</summary>
+    <p class="muted small">If the form asks questions, add them here with their limits. They're answered after the CV and letter are written, from your toolbox and <code>situation.md</code>, and fact-checked like the letter. Nothing is answered if you don't go on to writing. You can add more on the job page.</p>
+    {{ question_blocks() }}
+  </details>
   <label class="check"><input type="checkbox" name="auto" value="true"> Write the CV and letter straight away if the fit check passes</label>
   <p><button type="submit" {{ 'disabled' if not can_run }}>Check my fit</button></p>
 </form>

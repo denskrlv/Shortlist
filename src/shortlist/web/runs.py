@@ -1,7 +1,8 @@
 """`apply` runs started from the UI: one at a time, in a background thread.
 
 A run has two phases. The fit check (read, parse, gate) takes about 30 seconds
-and writes nothing; writing (generate, judge, revise) takes minutes. A run stops
+and writes nothing; writing (generate, judge, revise) takes minutes, then
+answers the application questions given with the job, if any. A run stops
 after the check so you can decide, unless it was started with auto-write and the
 gate passed. Either way the result is recorded in the tracker, so a finished run
 is just a job page. Only the progress lives here, in memory: restarting
@@ -23,6 +24,7 @@ from shortlist.config import Config
 from shortlist.job.ingest import IngestError, JobText, ingest
 from shortlist.job.parse import JobSpec
 from shortlist.llm import LLMBackend, LLMError
+from shortlist.pipeline.answer import Question, answer_job
 from shortlist.pipeline.apply import Iteration, run_apply
 from shortlist.pipeline.context import JobContext
 from shortlist.pipeline.gate import GateResult
@@ -49,6 +51,7 @@ class ApplyRun:
     url: str  # the posting URL, or "" for pasted text
     text: str  # the pasted description, or "" for a URL
     auto: bool  # write straight after a passing fit check
+    questions: list[Question] = field(default_factory=list)  # answered after writing
     state: str = "queued"
     steps: list[str] = field(default_factory=list)
     started: dt.datetime = field(default_factory=dt.datetime.now)
@@ -97,9 +100,9 @@ class ApplyRunner:
         self._worker: threading.Thread | None = None
         self._tickets = 0
 
-    def start(self, *, url: str = "", text: str = "", auto: bool = False) -> ApplyRun:
+    def start(self, *, url: str = "", text: str = "", auto: bool = False, questions: list[Question] | None = None) -> ApplyRun:
         with self._lock:
-            run = ApplyRun(len(self._runs) + 1, url, text, auto)
+            run = ApplyRun(len(self._runs) + 1, url, text, auto, list(questions or []))
             self._runs[run.id] = run
         self._enqueue(run)
         return run
@@ -186,4 +189,21 @@ class ApplyRunner:
         if tracker := self._tracker():
             run.job_id = tracker.record_apply(run.job, run._jd, run.folder, run.gate, out, config).job_id
         step(f"{out.recommendation}: best is iteration {out.best.number}, scored {out.best.total:.2f}.")
+        if run.questions:
+            self._answer(run)
         run.state = "done"
+
+    def _answer(self, run: ApplyRun) -> None:
+        """Answer the questions given with the job; a failure here leaves the documents done."""
+        models, step = self.config.models, run.steps.append
+        step(f"Answering {len(run.questions)} application question(s) with {models.generator}, then fact-checking…")
+        try:
+            answers = answer_job(
+                run._backend, run._toolbox, run.folder, run.questions,
+                model=models.generator, verifier_model=models.verifier, effort=models.generator_effort,
+            )  # fmt: skip
+        except LLMError as e:
+            step(f"Couldn't answer the questions ({e}); ask again on the job page.")
+            return
+        dropped = sum(a.status == "dropped" for a in answers)
+        step(f"Answered {len(answers) - dropped} of {len(answers)} question(s)" + (", some need facts situation.md doesn't have." if dropped or any(a.missing for a in answers) else "."))

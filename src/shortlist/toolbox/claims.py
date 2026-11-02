@@ -6,6 +6,8 @@ covers the claim kind and its normalized text, so you never write IDs by hand an
 reordering bullets keeps them stable. Editing a bullet's wording gives it a new ID.
 
 Draft files are excluded unless asked for: nothing unreviewed reaches a CV.
+`situation.md` (visa, notice period, motivation) is kept apart in
+`situation_claims`: it answers application questions and never reaches a CV.
 """
 
 from __future__ import annotations
@@ -15,10 +17,10 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from .loader import Toolbox
-from .models import Education, Experience, Profile, Project, Skills, ToolboxFile
+from .loader import Toolbox, _bullets
+from .models import Education, Experience, Profile, Project, Situation, Skills, ToolboxFile
 
-ClaimKind = Literal["highlight", "role", "degree", "project", "skill", "language", "certification"]
+ClaimKind = Literal["highlight", "role", "degree", "project", "skill", "language", "certification", "situation"]
 
 
 @dataclass(frozen=True)
@@ -84,11 +86,27 @@ def build_claims(toolbox: Toolbox, *, include_drafts: bool = False) -> list[Clai
     claims: list[Claim] = []
     seen: set[str] = set()
     for file in toolbox.files():
-        if file.is_draft and not include_drafts:
+        if (file.is_draft and not include_drafts) or isinstance(file.data, Situation):
             continue
         candidates = facts_for(file) + [_claim(file, "highlight", text) for text in file.body.highlights]
         for claim in candidates:
             if claim.id not in seen:
                 seen.add(claim.id)
+                claims.append(claim)
+    return claims
+
+
+def situation_claims(toolbox: Toolbox, *, include_drafts: bool = False) -> list[Claim]:
+    """Every bullet in situation.md, under any heading but Private notes, as "Heading: bullet"."""
+    file = toolbox.situation
+    if file is None or (file.is_draft and not include_drafts):
+        return []
+    claims: list[Claim] = []
+    for heading, text in file.body.sections.items():
+        if heading == "private notes":
+            continue
+        for bullet in _bullets(text.splitlines()):
+            claim = _claim(file, "situation", f"{heading[:1].upper()}{heading[1:]}: {bullet}")
+            if claim not in claims:
                 claims.append(claim)
     return claims

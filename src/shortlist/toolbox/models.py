@@ -122,6 +122,12 @@ class Preferences(_Entity):
     dealbreakers: Dealbreakers = Dealbreakers()
 
 
+class Situation(_Entity):
+    """Work authorization, availability and motivation: answers application questions, never goes on a CV."""
+
+    type: Literal["situation"]
+
+
 class Experience(_Dated):
     type: Literal["experience"]
     company: str
@@ -155,7 +161,7 @@ class Education(_Dated):
     coursework: list[str] = []
 
 
-EntityModel = Profile | Skills | Preferences | Experience | Project | Education
+EntityModel = Profile | Skills | Preferences | Situation | Experience | Project | Education
 M = TypeVar("M", bound=_Entity)
 
 

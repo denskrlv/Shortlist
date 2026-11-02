@@ -3,7 +3,8 @@
 Server-rendered pages and plain HTML forms (post, then redirect), no JavaScript
 and no external assets. New application runs `apply` in a background thread: a
 fit check first, then (on your click, or automatically when it passes) the writing.
-Its progress page refreshes itself until the run lands on the job page. Bound to localhost; requests with a foreign Host or a
+Its progress page refreshes itself until the run lands on the job page. Application
+questions are answered on the job page, synchronously (about a minute). Bound to localhost; requests with a foreign Host or a
 cross-site Origin are refused, and files are served only from `applications/`.
 """
 
@@ -29,7 +30,10 @@ from shortlist.config import Config
 from shortlist.job.ingest import IngestError, JobText, MIN_CHARS
 from shortlist.job.parse import JobSpec, parse_job
 from shortlist.llm import LLMBackend, LLMError
+from shortlist.pipeline.answer import Question, answer_job, load_answers
 from shortlist.pipeline.scoring import CV_WEIGHTS, LETTER_WEIGHTS
+from shortlist.toolbox.check import unusable_reason
+from shortlist.toolbox.loader import load_toolbox
 from shortlist.tracker import STATUSES, Tracker, TrackerError
 
 from .runs import ApplyRunner
@@ -72,6 +76,25 @@ def _back(path: str, **params: str) -> RedirectResponse:
     return RedirectResponse(f"{path}?{query}" if query else path, status_code=303)
 
 
+FormList = Annotated[list[str], Form()]  # a field repeated once per block; FastAPI copies the [] default
+QUESTION_SLOTS = 3  # empty question blocks per form; the UI has no JavaScript to add more
+DEFAULT_LIMITS = {"words": 150, "chars": 1000}
+
+
+def _questions(texts: list[str], limits: list[str], units: list[str]) -> list[Question]:
+    """The filled-in question blocks of a form; a blank limit takes the unit's default."""
+    questions = []
+    for text, limit, unit in zip(texts, limits, units, strict=False):
+        if not text.strip():
+            continue
+        if unit not in DEFAULT_LIMITS:
+            raise ValueError(f"Unknown unit {unit!r}.")
+        if limit.strip() and not (limit.strip().isdigit() and int(limit) > 0):
+            raise ValueError(f"The limit for \"{text.strip()}\" must be a positive whole number.")
+        questions.append(Question(text=text.strip(), limit=int(limit) if limit.strip() else DEFAULT_LIMITS[unit], unit=unit))
+    return questions
+
+
 def score_class(score: float | None, threshold: float) -> str:
     if score is None:
         return ""
@@ -104,7 +127,7 @@ def create_app(
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["markdown"] = _markdown.render
-    templates.env.globals.update(statuses=STATUSES, threshold=config.loop.threshold, ghosted_days=config.tracker.ghosted_after_days)
+    templates.env.globals.update(question_slots=QUESTION_SLOTS, default_limits=DEFAULT_LIMITS, statuses=STATUSES, threshold=config.loop.threshold, ghosted_days=config.tracker.ghosted_after_days)
     templates.env.globals["score_class"] = lambda score: score_class(score, config.loop.threshold)
     templates.env.globals["active_runs"] = runner.active if runner else list
     app.state.runner = runner
@@ -152,7 +175,8 @@ def create_app(
         latest = apply_runs[-1] if apply_runs else None
         app_row = detail.row.application
         sent_run = next((r for r in detail.runs if app_row and r.id == app_row.run_id), latest)
-        documents = [(d.kind, file_url(d.path), d) for d in detail.documents]
+        documents = [(d.kind, file_url(d.path), d) for d in detail.documents if d.kind != "answers"]
+        sent_answers = next((d for d in detail.documents if d.kind == "answers"), None)
         if not documents and sent_run:
             documents = [(k, file_url(p), None) for k, p in (("cv", sent_run.cv_path), ("letter", sent_run.letter_path))]
         return page(
@@ -169,6 +193,9 @@ def create_app(
             documents=[(k, url, doc) for k, url, doc in documents if url],
             next_steps=NEXT_STEPS.get(detail.row.status, []),
             can_write=runner is not None and not apply_runs,
+            answers=load_answers(folder),
+            sent_answers=(sent_answers, file_url(sent_answers.path)) if sent_answers else None,
+            can_answer=backend is not None,
             today=dt.date.today().isoformat(),
         )
 
@@ -205,6 +232,41 @@ def create_app(
             return _back(f"/jobs/{job_id}", error=str(e))
         return _back(f"/jobs/{job_id}", msg="Saved.")
 
+    @app.post("/jobs/{job_id}/answers")
+    def answer(
+        job_id: int,
+        question: FormList = [],
+        limit: FormList = [],
+        unit: FormList = [],
+    ):
+        # Synchronous: one write, one fact check (and a repair if needed) take about a minute.
+        if backend is None:
+            return _back(f"/jobs/{job_id}", error="Answering needs Claude; start the UI with `shortlist ui`.")
+        try:
+            asked = _questions(question, limit, unit)
+        except ValueError as e:
+            return _back(f"/jobs/{job_id}", error=str(e))
+        if not asked:
+            return _back(f"/jobs/{job_id}", error="Write at least one question.")
+        toolbox = load_toolbox(config.toolbox_path)
+        if reason := unusable_reason(toolbox):
+            return _back(f"/jobs/{job_id}", error=reason)
+        try:
+            folder = tracker.path(tracker.detail(job_id).row.job.folder)
+            answers = answer_job(
+                backend(), toolbox, folder, asked,
+                model=config.models.generator, verifier_model=config.models.verifier, effort=config.models.generator_effort,
+            )  # fmt: skip
+        except TrackerError as e:
+            raise HTTPException(404, str(e)) from e
+        except (FileNotFoundError, LLMError) as e:
+            return _back(f"/jobs/{job_id}", error=f"Couldn't answer: {e}")
+        dropped = sum(a.status == "dropped" for a in answers)
+        msg = f"Answered {len(answers) - dropped} of {len(answers)} question(s)."
+        if dropped or any(a.missing for a in answers):
+            msg += " Some need facts the toolbox doesn't have; add them to situation.md and ask again."
+        return _back(f"/jobs/{job_id}", msg=msg)
+
     @app.post("/jobs/{job_id}/delete")
     def delete_job(job_id: int, files: Annotated[bool, Form()] = False):
         if runner and any(r.job_id == job_id for r in runner.active()):
@@ -220,7 +282,14 @@ def create_app(
         return page(request, "new.html", can_run=runner is not None)
 
     @app.post("/new")
-    def new(url: Annotated[str, Form()] = "", jd: Annotated[str, Form()] = "", auto: Annotated[bool, Form()] = False):
+    def new(
+        url: Annotated[str, Form()] = "",
+        jd: Annotated[str, Form()] = "",
+        auto: Annotated[bool, Form()] = False,
+        question: FormList = [],
+        limit: FormList = [],
+        unit: FormList = [],
+    ):
         url, text = url.strip(), jd.strip()
         if runner is None:
             return _back("/new", error="Generating needs Claude; start the UI with `shortlist ui`.")
@@ -230,7 +299,11 @@ def create_app(
             return _back("/new", error="The posting URL must start with http:// or https://.")
         if not url and len(text) < MIN_CHARS:
             return _back("/new", error=f"Paste the whole job description ({len(text)} characters is too short), or give its URL.")
-        run = runner.start(url=url, text=text, auto=auto)
+        try:
+            questions = _questions(question, limit, unit)
+        except ValueError as e:
+            return _back("/new", error=str(e))
+        run = runner.start(url=url, text=text, auto=auto, questions=questions)
         return _back(f"/runs/{run.id}")
 
     @app.get("/runs/{run_id}", response_class=HTMLResponse)
@@ -239,7 +312,8 @@ def create_app(
         if run is None:
             raise HTTPException(404, "No such run (runs are forgotten when the UI restarts; finished ones are in Jobs).")
         if run.state == "done" and run.job_id is not None:
-            return _back(f"/jobs/{run.job_id}", msg=f"{run.recommendation}: scored {run.score:.2f}. Read the report, then check the PDFs.")
+            answered = " Your answers are under Application questions." if run.questions else ""
+            return _back(f"/jobs/{run.job_id}", msg=f"{run.recommendation}: scored {run.score:.2f}. Read the report, then check the PDFs.{answered}")
         shown = tracker.rel(run.folder) if run.folder else None
         requirements = {r.id: r for r in run.job.must_haves + run.job.nice_to_haves} if run.job else {}
         return page(

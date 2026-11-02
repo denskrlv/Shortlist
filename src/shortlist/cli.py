@@ -11,6 +11,7 @@ from typing import Annotated
 import typer
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.table import Table
 
 from shortlist import doctor as doctor_checks
@@ -19,6 +20,7 @@ from shortlist.config import Config, ConfigError, load_config
 from shortlist.job.ingest import IngestError, JobText, ingest
 from shortlist.job.parse import JobSpec, parse_job
 from shortlist.llm import CachedBackend, ClaudeCLIBackend, LLMBackend, LLMError
+from shortlist.pipeline.answer import ANSWERS_MD, Question, answer_job
 from shortlist.pipeline.apply import Iteration, run_apply
 from shortlist.pipeline.context import JobContext
 from shortlist.pipeline.gate import GateResult
@@ -30,7 +32,7 @@ from shortlist.ats.extract import extract_text, page_count
 from shortlist.render.cv import RenderError
 from shortlist.report import RECOMMENDATION_EXPLAINED
 from shortlist.toolbox.check import check_toolbox, unusable_reason
-from shortlist.toolbox.claims import build_claims
+from shortlist.toolbox.claims import build_claims, situation_claims
 from shortlist.toolbox.github import GhClient, GitHubError, RepoSummary, list_repos
 from shortlist.toolbox.github_import import ImportResult, import_repos
 from shortlist.toolbox.loader import Toolbox, load_toolbox
@@ -136,7 +138,8 @@ def toolbox_claims(
     source: Annotated[str | None, typer.Option(help="Only claims from this file, e.g. projects/foo.")] = None,
 ) -> None:
     """List the claims (facts) the generator is allowed to use, with their IDs."""
-    claims = build_claims(_load(path), include_drafts=include_drafts)
+    toolbox = _load(path)
+    claims = build_claims(toolbox, include_drafts=include_drafts) + situation_claims(toolbox, include_drafts=include_drafts)
     if source:
         claims = [c for c in claims if c.source == source.removesuffix(".md")]
     table = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
@@ -488,7 +491,65 @@ def report(folder: Annotated[Path, typer.Argument(help="An application folder.",
     console.print(Markdown(path.read_text(encoding="utf-8")))
 
 
-_MH_MARKS = {"shown": "[green]✓ shown[/green]", "weak": "[yellow]~ weak[/yellow]", "missing": "[red]✗ missing[/red]"}
+_ANSWER_STYLES = {"ok": "green", "repaired": "yellow", "dropped": "red"}
+
+
+@app.command()
+def answer(
+    job_id: Annotated[int, typer.Argument(help="Job id (from `shortlist track list`).")],
+    questions: Annotated[list[str], typer.Argument(help="The questions, each in quotes.")],
+    max_words: Annotated[int | None, typer.Option(help="Longest answer in words (default 150).")] = None,
+    max_chars: Annotated[int | None, typer.Option(help="Longest answer in characters, for forms that count them.")] = None,
+    path: ToolboxOption = None,
+    cache: CacheOption = True,
+) -> None:
+    """Answer application-form questions for a tracked job, from your toolbox and situation.md."""
+    if max_words and max_chars:
+        console.print("[red]Give either --max-words or --max-chars, not both.[/red]")
+        raise typer.Exit(code=2)
+    config = _config()
+    toolbox = _usable_toolbox(path)
+    if toolbox.situation is None or toolbox.situation.is_draft:
+        console.print("[yellow]![/yellow] No reviewed situation.md: visa, notice period and motivation can't be answered.")
+    try:
+        tracker = _tracker(config)
+        folder = tracker.path(tracker.detail(job_id).row.job.folder)
+    except TrackerError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from e
+    limit = Question(text="", unit="chars", limit=max_chars) if max_chars else Question(text="", limit=max_words or 150)
+    asked = [limit.model_copy(update={"text": q.strip()}) for q in questions if q.strip()]
+    models = config.models
+    try:
+        with console.status(f"Answering {len(asked)} question(s) with {models.generator}, then fact-checking…"):
+            answers = answer_job(
+                _backend(config, cache=cache), toolbox, folder, asked,
+                model=models.generator, verifier_model=models.verifier, effort=models.generator_effort,
+            )  # fmt: skip
+    except FileNotFoundError as e:
+        console.print(f"[red]Can't answer for job {job_id}:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    except LLMError as e:
+        console.print(f"[red]LLM error:[/red] {e}")
+        raise typer.Exit(code=2) from e
+    for a in answers:
+        style = _ANSWER_STYLES[a.status]
+        count = Question(text="", limit=a.limit, unit=a.unit).length(a.text)
+        console.print(f"\n[bold]{escape(a.question)}[/bold]  [{style}]{a.status}[/{style}] [dim]{count}/{a.limit} {a.unit}[/dim]")
+        if a.text:
+            console.print(a.text, markup=False, highlight=False)
+        for source, text in zip(a.sources, a.cited):
+            console.print(f"  [dim]{source} {escape(text)}[/dim]", highlight=False)
+        for item in a.missing:
+            console.print(f"  [yellow]missing:[/yellow] {escape(item)}")
+        for issue in a.issues:
+            console.print(f"  [dim]{escape(issue)}[/dim]")
+    console.print(f"\n[green]✓[/green] {_shown(config, folder / ANSWERS_MD)}")
+    if any(a.missing for a in answers):
+        console.print("[dim]Add the missing facts to situation.md (as reviewed bullets) and ask again.[/dim]")
+
+
+_MH_MARKS = {"shown":"[green]✓ shown[/green]", "weak": "[yellow]~ weak[/yellow]", "missing": "[red]✗ missing[/red]"}
 
 
 def _print_judgement(job: JobSpec, judgement: Judgement, threshold: float) -> None:

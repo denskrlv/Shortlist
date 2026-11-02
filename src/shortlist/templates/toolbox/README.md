@@ -6,6 +6,7 @@ Nothing goes on a CV unless it is in here.
 - `profile.md`: name, contact details, links, headline variants, career-level highlights.
 - `skills.md`: technical skills (with evidence), spoken languages, certifications.
 - `preferences.md`: target roles, locations, salary floor, dealbreakers. Used by the gate only, never shown in a CV.
+- `situation.md`: work authorization, availability, motivation, salary expectation. Used only to answer application questions (`shortlist answer`), never shown in a CV or letter.
 - `experience/<company-role>.md`: one file per job.
 - `projects/<slug>.md`: one file per project.
 - `education/<slug>.md`: one file per degree.

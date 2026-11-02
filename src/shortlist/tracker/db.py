@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, TextIO
 from sqlalchemy import Engine
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from shortlist.applications import ANSWERS_MD
+
 from .models import RESPONDED, STATUSES, WAITING, Application, Document, Job, Run, StatusEvent, now
 
 INTERVIEWED = ("interview", "offer", "accepted")
@@ -224,7 +226,7 @@ class Tracker:
     def mark_applied(
         self, job_id: int, *, channel: str = "", note: str = "", at: dt.datetime | None = None
     ) -> tuple[Application, list[Document]]:
-        """You applied: freeze the final PDFs of the application's run and record it."""
+        """You applied: freeze the final PDFs of the application's run (and answers.md, if any) and record it."""
         at = at or now()
         with self._session() as s:
             app = self._application(s, job_id)
@@ -239,6 +241,8 @@ class Tracker:
             missing = [str(p) for p in files.values() if not p.exists()]
             if missing:
                 raise TrackerError(f"Can't freeze what you sent; missing: {', '.join(missing)}")
+            if (answers := self.path(run.folder) / ANSWERS_MD).exists():
+                files["answers"] = answers
             documents = self._freeze(s, app, self.path(run.folder), files, at)
             app.applied_at, app.channel = at, channel or app.channel
             self._move(s, app, "applied", note, at)

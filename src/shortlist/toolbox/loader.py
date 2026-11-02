@@ -24,6 +24,7 @@ from .models import (
     Preferences,
     Profile,
     Project,
+    Situation,
     Skills,
     ToolboxFile,
 )
@@ -32,6 +33,7 @@ SINGLETONS: dict[str, type[pydantic.BaseModel]] = {
     "profile": Profile,
     "skills": Skills,
     "preferences": Preferences,
+    "situation": Situation,
 }
 COLLECTIONS: dict[str, type[pydantic.BaseModel]] = {
     "experience": Experience,
@@ -50,13 +52,14 @@ class Toolbox:
     profile: ToolboxFile[Profile] | None = None
     skills: ToolboxFile[Skills] | None = None
     preferences: ToolboxFile[Preferences] | None = None
+    situation: ToolboxFile[Situation] | None = None
     experience: list[ToolboxFile[Experience]] = field(default_factory=list)
     projects: list[ToolboxFile[Project]] = field(default_factory=list)
     education: list[ToolboxFile[Education]] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
 
     def files(self) -> Iterator[ToolboxFile]:
-        for single in (self.profile, self.skills, self.preferences):
+        for single in (self.profile, self.skills, self.preferences, self.situation):
             if single is not None:
                 yield single
         yield from self.experience

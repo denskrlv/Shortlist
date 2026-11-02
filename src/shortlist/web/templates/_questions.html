@@ -1,0 +1,16 @@
+{# Empty question blocks for a form; blank ones are ignored. #}
+{% macro question_blocks(company='') %}
+{% for i in range(question_slots) %}
+  <div class="question-block">
+    <label>Question {{ i + 1 }}
+      <input name="question" placeholder="{{ ['Why do you want to work at ' ~ (company or 'us') ~ '?', 'What is your current visa situation?', 'What is your notice period?'][i] if i < 3 }}">
+    </label>
+    <div class="row">
+      <label>Limit <input name="limit" inputmode="numeric" pattern="[0-9]*" placeholder="{{ default_limits['words'] }} words / {{ default_limits['chars'] }} characters"></label>
+      <label>Counted in
+        <select name="unit"><option value="words">words</option><option value="chars">characters</option></select>
+      </label>
+    </div>
+  </div>
+{% endfor %}
+{% endmacro %}

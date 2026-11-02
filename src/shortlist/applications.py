@@ -12,6 +12,7 @@ from shortlist.util import slugify
 
 
 JD_FILE = "jd.md"
+ANSWERS_MD = "answers.md"  # answers to application questions, frozen into sent/ with the PDFs
 
 
 def application_dir(
