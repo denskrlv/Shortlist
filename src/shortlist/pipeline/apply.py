@@ -92,7 +92,7 @@ def run_iteration(
     def draft(fixes: list[str], name: str) -> tuple[CVContent, LetterContent, VerifyReport, StuffingReport]:
         cv, letter = generate(
             backend, ctx, plan, model=models.generator, effort=models.generator_effort, fixes=fixes,
-            previous=(previous.cv, previous.letter) if previous else None,
+            previous=(previous.cv, previous.letter) if previous else None, page_limit=output.page_limit,
         )  # fmt: skip
         write_json(folder / name, {"cv": cv.model_dump(), "letter": letter.model_dump()})
         on_step(f"{prefix}Fact-checking every bullet and paragraph with {models.verifier}…")
@@ -157,7 +157,9 @@ def run_apply(
     on_iteration: Callable[[Iteration], None] = lambda _: None,
 ) -> ApplyOutput:
     on_step(f"Selecting content with {config.models.selector}…")
-    plan = select(backend, ctx, model=config.models.selector, skills_max=config.limits.skills_max_items)
+    plan = select(
+        backend, ctx, model=config.models.selector, skills_max=config.limits.skills_max_items, page_limit=config.output.page_limit
+    )
     write_json(folder / "selection.json", plan)
     if (folder / "iterations").exists():
         shutil.rmtree(folder / "iterations")  # a re-run starts a fresh history

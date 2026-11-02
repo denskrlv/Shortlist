@@ -1,6 +1,6 @@
 # Shortlist
 
-A personal CLI that turns a job description into a tailored one-page CV and cover letter, using only facts from your own "toolbox". An independent, strict recruiter-style judge screens the result, and the documents are revised until they're good, or until Shortlist tells you honestly that it isn't worth applying. Every job is kept in a local tracker with a web UI.
+A personal CLI that turns a job description into a tailored CV (one page by default, `page_limit` in shortlist.toml) and cover letter, using only facts from your own "toolbox". An independent, strict recruiter-style judge screens the result, and the documents are revised until they're good, or until Shortlist tells you honestly that it isn't worth applying. Every job is kept in a local tracker with a web UI.
 
 - **No fabrication.** Every bullet cites claims from your toolbox. Numbers, leadership verbs, employers and skills are checked in code and by a separate fact-checking call. Anything unsupported is repaired or dropped before rendering.
 - **Independent judge.** It runs in a separate `claude -p` process. It sees only the job description and the text extracted from the PDFs, never your toolbox, notes or earlier scores. The total is computed in code.

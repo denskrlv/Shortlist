@@ -57,9 +57,9 @@ class SelectionPlan(pydantic.BaseModel):
         return [k.keyword for k in self.keywords]
 
 
-def _prompt(ctx: JobContext, skills_max: int) -> str:
+def _prompt(ctx: JobContext, skills_max: int, page_limit: int) -> str:
     job = ctx.job
-    lines = [f"Job: {job.title} at {job.company} ({job.seniority})", "", "Requirements:"]
+    lines = [f"Job: {job.title} at {job.company} ({job.seniority})", f"Page limit: {page_limit}", "", "Requirements:"]
     lines += [f"- {r.id} (must-have): {r.text}" for r in job.must_haves]
     lines += [f"- {r.id} (nice-to-have): {r.text}" for r in job.nice_to_haves]
     lines += ["", f"JD keywords: {', '.join(job.keywords)}"]
@@ -77,8 +77,9 @@ def _prompt(ctx: JobContext, skills_max: int) -> str:
     return "\n".join(lines)
 
 
-def select(backend: LLMBackend, ctx: JobContext, *, model: str, skills_max: int) -> SelectionPlan:
-    reply, _ = structured(backend, system=prompts.load("select"), prompt=_prompt(ctx, skills_max), output=SelectionReply, model=model)
+def select(backend: LLMBackend, ctx: JobContext, *, model: str, skills_max: int, page_limit: int) -> SelectionPlan:
+    prompt = _prompt(ctx, skills_max, page_limit)
+    reply, _ = structured(backend, system=prompts.load("select"), prompt=prompt, output=SelectionReply, model=model)
     return validate_selection(reply, ctx, skills_max=skills_max)
 
 

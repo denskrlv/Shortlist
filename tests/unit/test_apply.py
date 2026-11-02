@@ -11,8 +11,9 @@ from shortlist.llm import FakeBackend
 from shortlist.pipeline.apply import run_apply
 from shortlist.pipeline.context import JobContext
 from shortlist.pipeline.fit import fit_to_pages, trim_once
-from shortlist.pipeline.generate import Bullet, CVContent, EntryContent, LetterContent, SkillGroup, build_cv, letter_data
+from shortlist.pipeline.generate import Bullet, CVContent, EntryContent, LetterContent, SkillGroup, build_cv, cv_prompt, letter_data
 from shortlist.pipeline.select import SelectionReply, validate_selection
+from shortlist.pipeline.select import _prompt as select_prompt
 from shortlist.pipeline.verify import Item, deterministic_issues, verify_and_repair
 from shortlist.render.letter import render_letter
 from shortlist.toolbox.claims import claim_id
@@ -276,25 +277,46 @@ def test_verify_repairs_then_drops(ctx):
 def test_trim_order(ctx):
     plan = plan_for(ctx)
     plan.projects.append(plan.projects[0].model_copy(update={"slug": "projects/other"}))
+    plan.education.append(plan.education[0].model_copy(update={"slug": "education/school"}))
+
+    def bullets(prefix: str, n: int) -> list[dict]:
+        return [{"text": f"{prefix}{i}", "sources": []} for i in range(n)]
+
     cv = content(
         summary={"text": "Backend engineer.", "sources": [LATENCY]},
         entries=[
-            {"slug": "experience/acme", "bullets": [{"text": f"a{i}", "sources": []} for i in range(3)]},
-            {"slug": "projects/tracker", "bullets": [{"text": f"b{i}", "sources": []} for i in range(3)]},
-            {"slug": "projects/other", "bullets": [{"text": "c0", "sources": []}]},
+            {"slug": "experience/acme", "bullets": bullets("a", 5)},
+            {"slug": "projects/tracker", "bullets": bullets("b", 5)},
+            {"slug": "projects/other", "bullets": bullets("c", 3)},
+            {"slug": "education/tu", "bullets": bullets("t", 2)},
+            {"slug": "education/school", "bullets": bullets("s", 1)},
         ],
     )
     removed = []
     while (step := trim_once(cv, plan)) is not None:
         removed.append(step)
     assert removed == [
-        "bullet from projects/tracker: b2",  # tie → the lower entry goes first
-        "bullet from experience/acme: a2",
+        "bullet from education/school: s0",  # education below the latest degree goes first
+        "bullet from projects/tracker: b4",  # nothing over 4; tie → the lower entry goes first
+        "bullet from experience/acme: a4",
+        "bullet from projects/other: c2",
         "summary",
+        "bullet from projects/other: c1",
+        "bullet from projects/tracker: b3",  # the top project and latest job keep 3 until the rest is gone
+        "bullet from experience/acme: a3",
+        "project projects/other",
+        "bullet from projects/tracker: b2",
+        "bullet from experience/acme: a2",
+        "bullet from education/tu: t1",
         "bullet from projects/tracker: b1",
         "bullet from experience/acme: a1",
-        "project projects/other",
     ]
+    assert [e.slug for e in plan.education] == ["education/tu", "education/school"]  # education is never dropped
+
+
+def test_page_limit_reaches_the_prompts(ctx):
+    assert "Page limit: 2" in select_prompt(ctx, 18, 2)
+    assert "to fit 2 page(s)" in cv_prompt(ctx, plan_for(ctx), page_limit=2)
 
 
 def test_fit_to_pages_stops_when_it_fits(ctx):
@@ -325,9 +347,9 @@ def test_letter_renders_text_literally(tmp_path, ctx):
 
 def pipeline_responder(request):
     system = request.system
-    if "You plan a one-page CV" in system:
+    if "You plan a CV" in system:
         return SELECTION
-    if "content of a one-page CV" in system:
+    if "content of a CV" in system:
         return content(summary={"text": "Backend engineer who cuts latency.", "sources": [LATENCY]}).model_dump()
     if "body of a cover letter" in system:
         return {
@@ -448,7 +470,7 @@ def scripted(judge_replies: list[dict], cv_drafts: list[CVContent] | None = None
     def responder(request):
         if "senior technical recruiter" in request.system:
             return next(judged)
-        if "content of a one-page CV" in request.system:
+        if "content of a CV" in request.system:
             cv_prompts.append(request.prompt)
             draft = next(written, None)
             if draft is not None:

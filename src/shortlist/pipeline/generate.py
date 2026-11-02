@@ -103,7 +103,7 @@ def _revision_block(previous: pydantic.BaseModel | None, fixes: list[str] | None
 
 
 def cv_prompt(
-    ctx: JobContext, plan: SelectionPlan, fixes: list[str] | None = None, previous: CVContent | None = None
+    ctx: JobContext, plan: SelectionPlan, fixes: list[str] | None = None, previous: CVContent | None = None, *, page_limit: int = 1
 ) -> str:
     profile = ctx.toolbox.profile.data
     lines = _job_block(ctx) + [""]
@@ -112,7 +112,7 @@ def cv_prompt(
     lines += _evidence_block(ctx, plan)
     lines += ["", f"Skills to list (group them; use only these names): {', '.join(plan.skills)}"]
     lines += _revision_block(previous, fixes)
-    lines += ["", "Write the CV content."]
+    lines += ["", f"Write the CV content to fit {page_limit} page(s)."]
     return "\n".join(lines)
 
 
@@ -135,6 +135,7 @@ def generate(
     effort: str = "",
     fixes: list[str] | None = None,
     previous: tuple[CVContent, LetterContent] | None = None,
+    page_limit: int = 1,
 ) -> tuple[CVContent, LetterContent]:
     """Write the CV and the letter in parallel (two independent claude -p calls).
 
@@ -144,7 +145,7 @@ def generate(
     prev_cv, prev_letter = previous or (None, None)
 
     def cv() -> CVContent:
-        prompt = cv_prompt(ctx, plan, fixes, prev_cv)
+        prompt = cv_prompt(ctx, plan, fixes, prev_cv, page_limit=page_limit)
         return structured(backend, system=prompts.load("generate_cv"), prompt=prompt, output=CVContent, model=model, effort=effort)[0]
 
     def letter() -> LetterContent:
