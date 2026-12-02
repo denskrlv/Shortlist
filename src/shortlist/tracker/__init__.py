@@ -1,4 +1,4 @@
-"""Application tracker: SQLite via SQLModel (PLAN.md §9a)."""
+"""Application tracker: SQLite via SQLModel."""
 
 from .db import Dashboard, JobDetail, JobRow, Tracker, TrackerError
 from .models import STATUSES

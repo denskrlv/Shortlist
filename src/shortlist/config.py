@@ -1,7 +1,7 @@
 """Configuration from `shortlist.toml`, with defaults for every key.
 
-Sections mirror PLAN.md §12. Keys for later milestones are defined now so the
-file format stays stable as features land.
+Keys for later milestones are defined now so the file format stays stable as
+features land.
 """
 
 from __future__ import annotations

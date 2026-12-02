@@ -1,4 +1,4 @@
-"""Verify (PLAN.md §6 step 7): the no-fabrication gate before anything is rendered.
+"""Verify: the no-fabrication gate before anything is rendered.
 
 Deterministic checks first (cited IDs exist and belong to the entry, numbers
 trace to the cited claims, leadership verbs are backed, skills are known), then

@@ -1,4 +1,4 @@
-"""Fabrication red-team (PLAN.md §14): mutated bullets against the real verifier.
+"""Fabrication red-team: mutated bullets against the real verifier.
 
 Live: uv run pytest -m live tests/unit/test_redteam.py (replies are cached in .shortlist-cache/redteam).
 Every mutation must be flagged, by the deterministic rules or the LLM verifier; the honest controls must not be.

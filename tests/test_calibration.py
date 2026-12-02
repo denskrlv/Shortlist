@@ -1,4 +1,4 @@
-"""Judge calibration (PLAN.md §14), against the real model. Run with `pytest -m live tests/test_calibration.py`.
+"""Judge calibration, against the real model. Run with `pytest -m live tests/test_calibration.py`.
 
 Three fictional CVs of known quality are rendered to PDF and judged against the
 same job. Expected: weak ≤ 4, generic 5–6.5, strong ≥ 7.5, in that order, and

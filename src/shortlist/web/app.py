@@ -1,4 +1,4 @@
-"""The local tracker UI (PLAN.md §9a): `shortlist ui` → http://127.0.0.1:8765.
+"""The local tracker UI: `shortlist ui` → http://127.0.0.1:8765.
 
 Server-rendered pages and plain HTML forms (post, then redirect), no JavaScript
 and no external assets. New application runs `apply` in a background thread: a

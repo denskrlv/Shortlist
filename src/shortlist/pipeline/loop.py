@@ -1,4 +1,4 @@
-"""Stop conditions, best-iteration choice and the recommendation (PLAN.md §8).
+"""Stop conditions, best-iteration choice and the recommendation.
 
 Pure functions over judgements, so the loop's decisions are tested without any
 LLM. The generator only ever gets `feedback()`: concrete fixes, never scores.

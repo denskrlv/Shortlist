@@ -1,4 +1,4 @@
-"""End-to-end evals (PLAN.md §14): run real job descriptions through gate → apply and check the outcomes.
+"""End-to-end evals: run real job descriptions through gate → apply and check the outcomes.
 
 A suite is a folder with `expected.yaml` and the job descriptions it names:
 

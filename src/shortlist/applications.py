@@ -1,4 +1,4 @@
-"""One folder per job under `applications/` (PLAN.md §9)."""
+"""One folder per job under `applications/`."""
 
 from __future__ import annotations
 

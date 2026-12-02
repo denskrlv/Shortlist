@@ -1,4 +1,4 @@
-"""Keyword matching and the deterministic ATS metrics (PLAN.md §6 step 8).
+"""Keyword matching and the deterministic ATS metrics.
 
 Ideas adapted from Resume-Matcher's ATS checks; reported for information, they
 never change the score.

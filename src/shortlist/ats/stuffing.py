@@ -1,4 +1,4 @@
-"""Deterministic keyword-stuffing detector (PLAN.md §6 step 8).
+"""Deterministic keyword-stuffing detector.
 
 Runs on the verified CV content before judging. It counts the job's terms in the
 prose (headline, summary, bullets; the skills list is capped separately), looks

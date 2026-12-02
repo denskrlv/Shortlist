@@ -1,4 +1,4 @@
-"""Turn the judge's per-criterion scores into one number (PLAN.md §7).
+"""Turn the judge's per-criterion scores into one number.
 
 The judge never produces a total: weights, caps and penalties live here, so a
 lenient narrative can't talk its way past a missing must-have.

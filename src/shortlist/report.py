@@ -1,4 +1,4 @@
-"""`report.md` for one application (PLAN.md §9): the verdict, the history and what to check by hand."""
+"""`report.md` for one application: the verdict, the history and what to check by hand."""
 
 from __future__ import annotations
 

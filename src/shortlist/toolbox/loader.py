@@ -91,7 +91,7 @@ def load_toolbox(root: Path) -> Toolbox:
             if loaded is not None:
                 getattr(toolbox, folder).append(loaded)
 
-    known = {f"{name}.md" for name in SINGLETONS} | set(COLLECTIONS)
+    known = {f"{name}.md" for name in SINGLETONS} | set(COLLECTIONS) | {"examples"}  # examples/: the committed templates
     for entry in sorted(root.iterdir()):
         if entry.name.startswith(".") or entry.name in known or entry.name.lower() == "readme.md":
             continue

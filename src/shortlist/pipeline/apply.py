@@ -1,4 +1,4 @@
-"""Everything after the gate: select once, then iterate (PLAN.md §8).
+"""Everything after the gate: select once, then iterate.
 
 Each iteration: generate (revising the previous draft against fixes) → verify →
 stuffing check (one rewrite if it fails) → render → fit → judge. The loop stops on

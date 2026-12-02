@@ -1,4 +1,4 @@
-"""The judge (PLAN.md §7): an independent recruiter screen of the rendered documents.
+"""The judge: an independent recruiter screen of the rendered documents.
 
 Independence: a separate `claude -p` process with its own prompt that sees only
 the job description, its parsed must-haves (derived from the JD alone), and the

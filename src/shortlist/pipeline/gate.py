@@ -1,4 +1,4 @@
-"""The gate (PLAN.md §6 step 3): stop early when a job is clearly not a fit.
+"""The gate: stop early when a job is clearly not a fit.
 
 First deterministic dealbreakers from preferences.md (cheap, no LLM). If none
 hits, an LLM classifies every requirement as covered / partial / missing from the

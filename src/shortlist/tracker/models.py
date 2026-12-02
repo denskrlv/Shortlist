@@ -1,4 +1,4 @@
-"""Tracker tables (PLAN.md §9a).
+"""Tracker tables.
 
 Paths are stored relative to the project root; times are naive local time (one
 person, one machine).

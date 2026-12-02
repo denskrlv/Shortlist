@@ -15,6 +15,7 @@ Nothing goes on a CV unless it is in here.
 
 - Each bullet under `## Highlights` is one **claim**: a fact the generator may reword and reorder, but never extend. Put the numbers here; the generator can't invent them.
 - `## Angles` says how to pitch the item for different job types (`backend: ...`, `ml: ...`).
+- `## Summary`, `## Problem` and `## What I did` are context for you; they aren't sent to the generator.
 - `## Private notes` are for you and the generator only (for example "don't name the client"). They are never rendered and never shown to the judge.
 - `status: draft` files are ignored until you change them to `status: reviewed`. The example files below start as drafts.
 - Dates are `YYYY-MM`, `YYYY`, or `present`.

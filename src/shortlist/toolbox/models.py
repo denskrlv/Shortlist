@@ -1,4 +1,4 @@
-"""Toolbox file schemas (PLAN.md §5).
+"""Toolbox file schemas.
 
 Each toolbox file is Markdown with YAML frontmatter. The frontmatter is
 validated by the models below; the body is parsed into `Body` sections. Unknown

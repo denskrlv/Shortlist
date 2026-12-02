@@ -1,4 +1,4 @@
-"""Generate (PLAN.md §6 step 5): CV and cover-letter content from selected claims only.
+"""Generate: CV and cover-letter content from selected claims only.
 
 The LLM writes bullets and paragraphs, each citing the claim IDs it rests on.
 Names, employers, titles, dates, degrees and contact details never pass through

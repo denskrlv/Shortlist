@@ -1,4 +1,4 @@
-"""Select (PLAN.md §6 step 4): decide what goes on the CV before anything is written.
+"""Select: decide what goes on the CV before anything is written.
 
 Experience and education are always included (an honest timeline); the selector
 picks projects, orders claims by relevance, chooses skills, and maps JD keywords

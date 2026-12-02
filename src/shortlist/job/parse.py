@@ -1,4 +1,4 @@
-"""Parse a job description into a `JobSpec` (PLAN.md §6 step 2).
+"""Parse a job description into a `JobSpec`.
 
 The LLM extracts; code assigns requirement IDs (M1…, N1…) so later stages can
 refer to requirements stably.
