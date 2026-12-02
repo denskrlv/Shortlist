@@ -18,7 +18,7 @@ $ uv run shortlist apply https://jobs.example.com/initech/ml-engineer
 ML Engineer at Initech  Amsterdam, hybrid · mid
   m1  Production Python                    ✓ covered   Backend and pipeline code in two roles
   m2  Trained and shipped PyTorch models   ✓ covered   Forecasting model deployed behind an API
-  m3  MLOps: CI/CD, Docker, monitoring     ~ partial   Docker and CI shown, no monitoring
+  m3  MLOps: CI/CD, Docker, monitoring     ✓ covered   CI and Docker in two roles, monitoring in one
   m4  Kubernetes in production             ✗ missing   No claim mentions Kubernetes
 Must-have coverage 75%, 1 missing of 4.
 
@@ -154,7 +154,7 @@ info  education/tu-delft-msc        draft: not used for generation until `status
 ```
 
 - **Errors** stop `gate` and `apply`: a missing `profile.md`, broken `evidence` references, files that don't parse. Fix them first.
-- **Warnings** are worth fixing: files without highlights, `TODO` markers left in, duplicate highlights, no reviewed experience or projects yet.
+- **Warnings** are worth fixing: a missing `skills.md` or `preferences.md`, files without highlights, `TODO` markers left in, duplicate highlights, no reviewed experience or projects yet.
 - **Info** is advice: drafts, highlights without a number, skills with no evidence.
 
 **See exactly what Shortlist can use.** This lists every claim with its ID, which is what the writer sees and what `trace.md` cites:
@@ -205,7 +205,7 @@ Everything is saved in `applications/<date>-<company>-<role>/`:
 - **STRETCH**: close to the bar with no must-have missing; apply if you want this one.
 - **NO-GO**: below the bar, and the remaining problems are real gaps that rewording can't fix.
 
-Before sending, read the PDFs and the "check by hand" part of `report.md`. If a real gap is something you do have, add it to your toolbox and run `apply` again. Re-printing a report later: `uv run shortlist report applications/<folder>`.
+Before sending, read the PDFs and the rewordings listed under "Verification" in `report.md`. If a real gap is something you do have, add it to your toolbox and run `apply` again. Re-printing a report later: `uv run shortlist report applications/<folder>`.
 
 ## 5. Answer application questions
 
@@ -241,7 +241,7 @@ Statuses: `generated`, `applied`, `screening`, `interview`, `offer`, `accepted`,
 uv run shortlist ui
 ```
 
-It opens http://127.0.0.1:8765 with a dashboard, the jobs table, and each job's report and PDFs. **New application** takes a link or a pasted posting, checks your fit first (about 30 seconds, nothing written), then lets you write the CV and letter, skip, or write anyway. Tick "write straight away if it passes" to do both in one go, and add up to 3 application questions to answer at the end. Status changes and deleting a job work there too.
+It opens http://127.0.0.1:8765 with a dashboard, the jobs table, and each job's report and PDFs. **New application** takes a link or a pasted posting, checks your fit first (about 30 seconds, nothing written), then lets you write the CV and letter, skip, or write anyway. Tick "write straight away if it passes" to do both in one go, and add up to 3 application questions to answer at the end. Each job's page answers more questions, changes its status or deletes it; the jobs page can track an application you made outside Shortlist, and **Export CSV** downloads everything.
 
 ## Configuration
 
@@ -291,6 +291,7 @@ Every key in `shortlist.toml` is optional; `init` writes the file with all the d
 | `shortlist answer ID "question" …` | Answer application-form questions for a tracked job |
 | `shortlist track list \| show \| applied \| set \| add \| delete \| export` | Manage the tracker |
 | `shortlist ui` | Open the web UI |
+| `shortlist eval [SUITE]` | Run every case in a suite folder (`expected.yaml` plus job descriptions, default `evals/`) through gate and apply, and check the expected outcomes |
 
 `JOB` is a link, a file (`.md`, `.txt`, `.pdf`) or `-` for stdin. Every command has `--help`.
 
